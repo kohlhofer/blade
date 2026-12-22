@@ -211,7 +211,8 @@ function scow(out) {
 function market(out) {
   const r = mulberry(31);
   loft(out, [{ z: -25, p: sec(5.4, 0.8, -0.8, 0.4) }, { z: -21, p: sec(8, 0.8, -1.8, 0.6) }, { z: 21, p: sec(8, 0.8, -1.8, 0.6) }, { z: 25, p: sec(5.4, 0.8, -0.8, 0.4) }], M.paint);
-  for (let k = 0; k < 13; k++) box(out, -8.2, 8.2, -2.3, -1.7, -20.5 + k * 3.4, -20 + k * 3.4, M.steel);
+  // ribs across the bottom: some doubled, some gone, none quite where the drawing had them
+  for (let k = 0; k < 13; k++) { const z = -20.5 + k * 3.4 + 0.9 * Math.sin(k * 2.7), w = 0.35 + 0.35 * Math.abs(Math.sin(k * 5.1)); if (k !== 4 && k !== 9) box(out, k % 5 === 2 ? -3 : -8.2, k % 5 === 3 ? 4.5 : 8.2, -2.1 - w * 0.4, -1.7, z, z + w, k % 4 === 1 ? M.zinc : M.steel); }
   // stalls down both sides, each under its own awning
   for (const s of [-1, 1]) for (let k = 0; k < 8; k++) {
     const z = -20 + k * 5.2, w = 4.2, h = 2.5 + r() * 0.8, x0 = s * 4.2, x1 = s * 7.2, a = Math.min(x0, x1), b = Math.max(x0, x1);
@@ -292,6 +293,33 @@ vec3 plating(vec2 uv, vec3 paint, float renewed, float worn, float near, out flo
   shine = (1. - chip) * (.5 + .5 * h2);
   return c;
 }
+// Floors and bottoms: sheets cut to whatever fitted, no two alike and none in rows. Each patch of deck is split again and again
+// at uneven places, so the joints never line up into a grid.
+vec3 decking(vec2 uv, vec3 paint, float under, float near, out float shine){
+  float sd = floor(uSeed);
+  vec2 c = vec2(13.7, 10.9), q = uv + sd * 3.7; q.y += hash11(floor(q.x / c.x) + sd) * c.y;   // each run of deck starts somewhere else
+  vec2 g = floor(q / c), lo = g * c, hi = lo + c;
+  float h = hash21(g + sd);
+  for (int i = 0; i < 4; i++) {
+    vec2 s = hi - lo; float at = mix(.27, .73, fract(h * 7.31));
+    if (i > 1 && fract(h * 3.7) < .35) break;   // some sheets were left whole
+    if (s.x > s.y) { float x = mix(lo.x, hi.x, at); if (q.x < x) { hi.x = x; h = fract(h * 17.3 + .31); } else { lo.x = x; h = fract(h * 29.7 + .73); } }
+    else { float y = mix(lo.y, hi.y, at); if (q.y < y) { hi.y = y; h = fract(h * 13.9 + .17); } else { lo.y = y; h = fract(h * 23.1 + .59); } }
+  }
+  vec2 e = min(q - lo, hi - q);
+  float edge = min(e.x, e.y), big = fbm(uv * .13 + sd), mid = fbm(uv * .47 + sd + 11.), fine = fbm(uv * 2.7 + sd * 2.);
+  vec3 col = mix(paint * .55, vec3(.085, .088, .09), under > .5 ? .65 : .4) * (.75 + .3 * fract(h * 5.3));
+  if (fract(h * 11.) < .13) col = vec3(.13, .137, .143) * (.8 + .4 * fine);
+  // paint walked off, rust in the hollows, old spills, soot: at sizes that owe nothing to the sheets
+  float worn = smoothstep(.42, .66, big + (mid - .47) * .5);
+  col = mix(col, vec3(.1, .102, .1) * (.7 + .6 * fine), worn * .6);
+  col = mix(col, mix(vec3(.04, .024, .017), vec3(.13, .06, .03), fine), smoothstep(.5, .72, mid + (fine - .47) * .5) * .75);
+  float spill = smoothstep(.56, .64, fbm(uv * .21 + sd + 50.));
+  col *= (1. - .55 * spill) * (.55 + .8 * vnoise(uv * .17 + 70.));
+  col *= 1. - .45 * smoothstep(.06, .015, edge) * near * (.35 + .65 * vnoise(uv * 1.3));   // joints, half filled with dirt
+  shine = (.25 + .75 * spill) * (1. - .5 * worn);
+  return col;
+}
 void main(){
   vec3 N = normalize(vN), V = worldDir(vView);
   if (dot(N, V) > 0.) N = -N;
@@ -301,7 +329,9 @@ void main(){
   vec3 an = abs(vO);
   vec2 fuv = an.y > .7 ? vP.zx : an.x > an.z ? vP.zy : vP.xy;
   float near = smoothstep(170., 40., length(vView)), shine = 0.;
-  if (vMat < .5) alb = plating(fuv, vec3(.075, .08, .084), .12, .5, near, shine);
+  bool flat_ = an.y > .7 && vEng < .5;
+  if (flat_ && vMat < 1.5) alb = decking(fuv, vMat < .5 ? vec3(.1, .105, .11) : uPaint, step(vP.y, -.4), near, shine);
+  else if (vMat < .5) alb = plating(fuv, vec3(.075, .08, .084), .12, .5, near, shine);
   else if (vMat < 1.5) alb = plating(fuv, uPaint, .2, .4, near, shine);
   else if (vMat < 2.5) { float run = abs(vO.x) > abs(vO.z) ? vP.z : vP.x; alb = uTile * grime * (.55 + .6 * abs(sin(run * 5.))); }
   else if (vMat < 3.5) { float pane = .35 + .65 * step(.12, fract(vP.z * .82)) * step(.1, fract(vP.y * .9)); em = vec3(1., .56, .2) * 1.9 * flick * (.45 + .75 * hash21(floor(vP.zy * vec2(.82, .5)) + uSeed)) * pane; }
