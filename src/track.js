@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { noise1, clamp, smooth, mulberry, hashI } from './util.js';
 import { G, COMMON } from './glsl.js';
 
+// side canals: how far to either side of the road a barge sails, and half the width kept open for it
+export const CANAL = { reach: 125, half: 46 };
 export const DS = 2; // metres between samples
 export const RINGS = 64; // samples per chunk
 export const CHUNK = DS * RINGS;
 export const HALF_W = 10;
+export const LM_TYPES = 15; // koi, rings, eye, solid, searchlights, flares, logo, duck, turtle, dinosaur, jellyfish, whale, dragon, lotus, car
 
 const _o = {};
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3();
@@ -30,6 +33,9 @@ export class Track {
     this._nextG = 260;
     this._nextPad = 500;
     this._nextLm = 420;
+    this._lmBag = [];
+    this.berths = [];   // barges tied up beside the road, or (cross) canals they sail over it by
+    this._nextBerth = 500;
     this.opens = [];
     this.structs = [];
     this._nextOpen = dbg.open ? 300 : 2400 + this.rnd() * 2600;
@@ -38,6 +44,11 @@ export class Track {
 
   // Once every few minutes the road climbs out through the cloud deck, holds, and drops back in.
   climbAt(s) {
+    const { a, b, R } = this.climbSpan(s);
+    return smooth(a, a + R, s) * (1 - smooth(b, b + R, s));
+  }
+  // the climb nearest s: it rises over a..a+R, holds, and falls over b..b+R
+  climbSpan(s) {
     const R = 3000;
     let a, len;
     if (this.dbg.climb) { a = 700 + Math.floor(Math.max(s - 700, 0) / 16000) * 16000; len = 2600; }
@@ -46,8 +57,7 @@ export class Track {
       a = k * CL + (0.5 + 0.25 * hashI(k, this.seed, 51)) * CL;
       len = 2200 + 2000 * hashI(k, this.seed, 52);
     }
-    const b = a + R + len;
-    return smooth(a, a + R, s) * (1 - smooth(b, b + R, s));
+    return { a, b: a + R + len, R };
   }
 
   // how busy the city is here: long quiet stretches between the dense districts
@@ -136,11 +146,29 @@ export class Track {
       this.pads.push({ s, lane: (r() - 0.5) * 9, len: 16 });
       this._nextPad = s + 420 + r() * 900;
     }
+    if (s >= this._nextBerth) {
+      const st = this.structs[this.structs.length - 1], op = this.opens[this.opens.length - 1];
+      const busy = !clearOfTunnel || climb > 0.02 || this._nextSt - s < 200 || (st && st.s + st.len > s) || (op && op.b > s) || this._nextOpen - s < 200 || Math.abs(curv) * 78 > 0.16;
+      if (busy) this._nextBerth = s + 40;
+      else {
+        this.berths.push({ s: s + 90, x: this.x + 90 * Math.sin(yaw), z: this.z - 90 * Math.cos(yaw), yaw, side: r() < 0.5 ? -1 : 1, seed: r(), cross: r() < 0.55 });
+        this._nextBerth = s + 1000 + r() * 1300;
+      }
+    }
     if (s >= this._nextLm) {
-      let type = this.dbg.lm !== undefined ? this.dbg.lm : Math.floor(r() * 7);
+      let type = this.dbg.lm !== undefined ? this.dbg.lm : -1;
       const side = r() < 0.5 ? -1 : 1, seed = r();
       if (this.dbg.lm === undefined && dens < 0.35) type = r() < 0.5 ? (r() < 0.5 ? 4 : 5) : -1;   // the quiet has only searchlights and flares
-      if (type >= 0 && climb < 0.03 && this.climbAt(s + 400) < 0.03) this.landmarks.push({ s, type, side, seed, tun });
+      const room = climb < 0.03 && this.climbAt(s + 400) < 0.03;
+      // drawn from a shuffled bag, so every kind comes round once before any comes round again
+      if (this.dbg.lm === undefined && dens >= 0.35 && room && !tun && s + 180 < this._nextTunnel) {
+        if (!this._lmBag.length) {
+          this._lmBag = Array.from({ length: LM_TYPES }, (_, k) => k);
+          for (let k = LM_TYPES - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [this._lmBag[k], this._lmBag[j]] = [this._lmBag[j], this._lmBag[k]]; }
+        }
+        type = this._lmBag.pop();
+      }
+      if (type >= 0 && room) this.landmarks.push({ s, type, side, seed, tun });
       this._nextLm = s + (380 + r() * 620) * (2.2 - 1.2 * dens);
     }
 
@@ -166,6 +194,7 @@ export class Track {
       this.gantries = this.gantries.filter(f);
       this.pads = this.pads.filter(f);
       this.landmarks = this.landmarks.filter(f);
+      this.berths = this.berths.filter(f);
       this.opens = this.opens.filter(f);
       this.structs = this.structs.filter((e) => e.s + e.len > lim);
     }
@@ -635,6 +664,17 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
     boxes.push({ m, em, dim: [sx, sy, sz] });
   };
   const dark = [0, 0, 0, 0];
+  // a strut between two track-local points [x right, y up, z forward]
+  const addStrut = (F, a, b, t, em = dark) => {
+    const at = (q) => new THREE.Vector3().copy(F.pos).addScaledVector(F.right, q[0]).addScaledVector(F.up, q[1]).addScaledVector(F.fwd, q[2]);
+    const A = at(a), B = at(b), d = B.clone().sub(A), len = d.length();
+    d.divideScalar(len);
+    const side = new THREE.Vector3().crossVectors(d, Math.abs(d.dot(F.fwd)) > 0.9 ? F.up : F.fwd).normalize(), third = new THREE.Vector3().crossVectors(side, d);
+    const m = new THREE.Matrix4().makeBasis(side.multiplyScalar(t), d.multiplyScalar(len), third.multiplyScalar(t));
+    A.add(B).multiplyScalar(0.5);
+    m.setPosition(A.x - ox, A.y - oy, A.z - oz);
+    boxes.push({ m, em, dim: [t, len, t] });
+  };
   const rc = mulberry(hashI(c, track.seed, 611) * 4294967296);
   const steam = [];
   const jets = [];
@@ -664,12 +704,28 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
         }
       }
     }
-    const m = new THREE.Matrix4().makeScale(5, h, 5);
-    m.setPosition(F0.pos.x - ox, F0.pos.y - 2.6 - h / 2 - oy, F0.pos.z - oz);
-    boxes.push({ m, em: dark, dim: [5, h, 5] });
-    const m2 = new THREE.Matrix4().makeScale(13, 1.6, 7);
-    m2.setPosition(F0.pos.x - ox, F0.pos.y - 3.2 - oy, F0.pos.z - oz);
-    if (F0.pos.y <= HIGH) boxes.push({ m: m2, em: dark, dim: [13, 1.6, 7] });
+    if (F0.pos.y <= HIGH) {
+      // pier: twin legs tied together on the way down, a hammerhead with raking struts under the deck
+      const U = upright(F0), top = -4.2;
+      for (const sx of [-1, 1]) {
+        addBox(U, sx * 2.9, top - h / 2, 0, 2.5, h, 4.2, dark);
+        addStrut(U, [sx * 3.4, -17, 0], [sx * 10, -2.7, 0], 1.5);
+        addBox(U, sx * 9.6, -2.7, 0, 3.4, 1.2, 5, dark);
+      }
+      addBox(U, 0, -3.5, 0, 17, 1.7, 5.4, dark);
+      for (let y = 17; y < Math.min(h, 150); y += 27) {
+        addBox(U, 0, -y, 0, 3.4, 2.2, 3, dark);
+        addStrut(U, [-1.8, -y - 2, 0], [1.8, -y - 25, 0], 0.7);
+      }
+      addBox(U, 4.3, -15, 0, 0.3, 0.8, 0.8, [1, 0.5, 0.18, 1]);
+    }
+  }
+  // outriggers carrying the barriers, a cable tray slung under each side
+  for (let s = s0 + 8; s < s1; s += 16) {
+    track.frame(s, F0);
+    if (F0.tun > 0.5) continue;
+    for (const sx of [-1, 1]) { addStrut(F0, [sx * 8.4, -2.9, 0], [sx * 12.5, -0.6, 0], 0.55); addBox(F0, sx * 12.45, -0.1, 0, 0.5, 2.2, 0.7, dark); }
+    addBox(F0, 9.2, -2.75, 0, 0.8, 0.4, 16, dark);
   }
 
   // under an open deck: other roads crossing far below, and steam coming up through the gap
@@ -740,7 +796,16 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
         for (const z of [-24, -8, 8, 24]) { addBox(U, sd * 20, 1.2, z, 0.9, 2.4, 0.6, dark); addBox(U, sd * 20, 2.5, z, 0.9, 0.22, 0.6, [0.2, 1, 0.5, 1]); }
         addBox(U, sd * 36.5, 14, 36, 1.6, 30, 1.6, dark);
         addBox(U, sd * 36.5, 25, 36, 0.6, 7, 13, [cc.r * 0.6, cc.g * 0.6, cc.b * 0.6, 1]);
-        for (const z of [-14, 15]) { addBox(U, sd * 27.5, 2.5, z, 4.6, 4.4, 15, dark); addBox(U, sd * 27.5, 4.9, z + 7.4, 3, 0.2, 0.2, [1, 0.08, 0.04, 1]); }
+        for (const z of [-14, 15]) {
+          // parked rigs: cab, sleeper, a ribbed trailer up on its pods
+          const X = sd * 27.5;
+          addBox(U, X, 2.0, z - 7.2, 3.6, 2.6, 2.4, dark); addBox(U, X, 2.9, z - 5.2, 3.8, 4, 2, dark);
+          addBox(U, X, 2.7, z - 8.45, 3, 0.8, 0.15, WIN);
+          addBox(U, X, 3.1, z + 2.2, 4.4, 4.2, 12, dark);
+          for (let k = 0; k < 7; k++) for (const sx of [-1, 1]) addBox(U, X + sx * 2.25, 3.1, z - 3.2 + k * 1.8, 0.16, 4, 0.3, dark);
+          for (const dz of [-6.4, 0, 5.6]) for (const sx of [-1, 1]) addBox(U, X + sx * 1.9, 0.45, z + dz, 0.9, 0.6, 2.6, dark);
+          addBox(U, X, 5.0, z + 8.24, 3, 0.2, 0.1, [1, 0.08, 0.04, 1]);
+        }
       } else {
         // slip road: peels off through the kerb, drops (or climbs) away and runs into a portal block
         const rp = [], rn = [], rd = [], rcol = [], rs = [], ri = [];
@@ -806,16 +871,30 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
       for (let k = 0; k < n; k++) {
         const a = (k / n) * Math.PI * 2 + Math.PI / n;
         addBox(F0, Math.sin(a) * R, 4.2 + Math.cos(a) * R, 0, side + 0.3, 0.34, 0.5, em, -a);
+        addBox(F0, Math.sin(a) * (R + 0.75), 4.2 + Math.cos(a) * (R + 0.75), 0, side + 0.9, 0.9, 1.5, dark, -a);   // the frame it is set in
+        const b = a + Math.PI / n, Rv = (R + 0.8) / Math.cos(Math.PI / n);
+        addBox(F0, Math.sin(b) * Rv, 4.2 + Math.cos(b) * Rv, 0, 1.5, 1.5, 2.1, dark, -b);
       }
+      for (const sx of [-1, 1]) addStrut(F0, [sx * 14.4, 0.5, 0], [sx * 11.6, -1.4, 0], 0.9);
     } else if (gy.type === 2) {
       for (const sx of [-1, 1]) {
         addBox(F0, sx * 13.1, 9, 0, 1.0, 22, 1.4, dark);
         addBox(F0, sx * 12.5, 10, 0, 0.16, 18, 0.5, em);
         addBox(F0, sx * 13.1, 20.4, 0, 0.5, 0.5, 0.5, [1, 0.1, 0.05, 1.7]);
+        addStrut(F0, [sx * 13.6, 13, 0], [sx * 15.8, -1.5, 0], 0.5); addStrut(F0, [sx * 15.8, -1.5, 0], [sx * 12.4, -1.6, 0], 0.5);
+        for (const y of [3, 8, 13]) addBox(F0, sx * 14, y, 0, 1.2, 0.35, 0.35, dark);
       }
     } else {
-      for (const sx of [-1, 1]) addBox(F0, sx * 12.9, 4.4, 0, 0.8, 11.6, 1.2, dark);
-      addBox(F0, 0, 10.6, 0, 27, 1.1, 1.4, dark);
+      for (const sx of [-1, 1]) {
+        for (const z of [-0.75, 0.75]) addBox(F0, sx * 12.9, 4.4, z, 0.6, 11.6, 0.4, dark);
+        for (let k = 0; k < 4; k++) addStrut(F0, [sx * 12.9, 0.4 + k * 2.6, k % 2 ? -0.75 : 0.75], [sx * 12.9, 3 + k * 2.6, k % 2 ? 0.75 : -0.75], 0.24);
+        addStrut(F0, [sx * 12.9, 7.6, 0], [sx * 9.6, 10.4, 0], 0.4);
+        addBox(F0, sx * 12.9, -0.6, 0, 1.6, 1.8, 2.8, dark);
+      }
+      // the crossbeam: two pairs of chords laced together, floods hung underneath
+      for (const z of [-0.75, 0.75]) { addBox(F0, 0, 11.6, z, 27, 0.3, 0.3, dark); addBox(F0, 0, 10.35, z, 27, 0.35, 0.35, dark); }
+      for (let k = 0; k < 12; k++) for (const z of [-0.75, 0.75]) addStrut(F0, [-13 + k * 2.17, k % 2 ? 10.4 : 11.6, z], [-13 + (k + 1) * 2.17, k % 2 ? 11.6 : 10.4, z], 0.2);
+      for (const x of [-7, 0, 7]) { addBox(F0, x, 10.1, 0.75, 1.5, 0.4, 0.8, dark); addBox(F0, x, 9.86, 0.75, 1.2, 0.08, 0.6, [0.55, 0.6, 0.7, 1]); }
       addBox(F0, 0, 9.9, -0.2, 23, 0.14, 0.3, em);
       for (const sx of [-1, 1]) addBox(F0, sx * 12.4, 5, -0.3, 0.14, 9, 0.3, em);
       if (gy.type === 3 && addSign) addSign(group, F0, gy, ox, oy, oz, P);

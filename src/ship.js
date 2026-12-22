@@ -1,15 +1,6 @@
 import * as THREE from 'three';
 import { G, COMMON } from './glsl.js';
-
-// Procedural anti-gravity racer. Forward is -Z. Built from lofted hex sections and extruded plates,
-// flat shaded, non-indexed. aMat: 0 hull, 1 livery, 2 canopy, 3 emissive trim, 4 dark mechanical.
-function tri(out, a, b, c, mat) {
-  const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).normalize();
-  for (const p of [a, b, c]) { out.pos.push(p.x, p.y, p.z); out.nor.push(n.x, n.y, n.z); out.mat.push(mat); }
-}
-function quad(out, a, b, c, d, mat) { tri(out, a, b, c, mat); tri(out, a, c, d, mat); }
-
-const hex = (w, ht, hb, y = 0, x = 0, k = 0.58) => [[-w, 0], [-w * k, ht], [w * k, ht], [w, 0], [w * k, -hb], [-w * k, -hb]].map(([px, py]) => [px + x, py + y]);
+import { MODELS, MAX_NOZZLES, bodyGeometry } from './bodies.js';
 
 // Works markings: hazard blocks, stencilled numerals, warning plates and service pictograms.
 let decalTex = null;
@@ -44,112 +35,6 @@ function decals() {
   decalTex.colorSpace = THREE.SRGBColorSpace;
   decalTex.anisotropy = 8;
   return decalTex;
-}
-
-function loft(out, secs, mat, matFn) {
-  for (let i = 0; i < secs.length - 1; i++) {
-    const A = secs[i], B = secs[i + 1];
-    const n = A.p.length;
-    for (let k = 0; k < n; k++) {
-      const k1 = (k + 1) % n;
-      const a = new THREE.Vector3(A.p[k][0], A.p[k][1], A.z), b = new THREE.Vector3(A.p[k1][0], A.p[k1][1], A.z);
-      const c = new THREE.Vector3(B.p[k1][0], B.p[k1][1], B.z), d = new THREE.Vector3(B.p[k][0], B.p[k][1], B.z);
-      quad(out, a, d, c, b, matFn ? matFn(i, k) : mat);
-    }
-  }
-  for (const [S, flip] of [[secs[0], false], [secs[secs.length - 1], true]]) {
-    const c = new THREE.Vector3(0, 0, S.z);
-    S.p.forEach((p) => { c.x += p[0] / S.p.length; c.y += p[1] / S.p.length; });
-    for (let k = 0; k < S.p.length; k++) {
-      const k1 = (k + 1) % S.p.length;
-      const a = new THREE.Vector3(S.p[k][0], S.p[k][1], S.z), b = new THREE.Vector3(S.p[k1][0], S.p[k1][1], S.z);
-      if (flip) tri(out, c, b, a, mat); else tri(out, c, a, b, mat);
-    }
-  }
-}
-
-// extrude a polygon given in (u,v) along a third axis; map(u,v,t) -> Vector3
-function plate(out, poly, t0, t1, map, mat) {
-  const n = poly.length;
-  const A = poly.map(([u, v]) => map(u, v, t0)), B = poly.map(([u, v]) => map(u, v, t1));
-  for (let k = 1; k < n - 1; k++) { tri(out, A[0], A[k], A[k + 1], mat); tri(out, B[0], B[k + 1], B[k], mat); }
-  for (let k = 0; k < n; k++) { const k1 = (k + 1) % n; quad(out, A[k], B[k], B[k1], A[k1], mat); }
-}
-
-// chamfered box section: 0 left, 1 left shoulder, 2 top, 3 right shoulder, 4 right, 5 right chine, 6 belly, 7 left chine
-const sec = (w, top, bot, c = 0.14, x = 0) => [[-w, bot + c], [-w, top - c], [-w + c, top], [w - c, top], [w, top - c], [w, bot + c], [w - c, bot], [-w + c, bot]].map(([px, py]) => [px + x, py]);
-function box(out, x0, x1, y0, y1, z0, z1, mat) {
-  loft(out, [{ z: z0, p: [[x0, y0], [x0, y1], [x1, y1], [x1, y0]] }, { z: z1, p: [[x0, y0], [x0, y1], [x1, y1], [x1, y0]] }], mat);
-}
-
-// A blunt armoured pursuit machine: slab hull, upright cab, box thrusters, a light bar. Nothing glides.
-function buildGeometry() {
-  const out = { pos: [], nor: [], mat: [] };
-  // hull and cab in one loft: ram nose, long bonnet, raked screen, flat roof, dropped rear deck
-  loft(out, [
-    { z: -4.3, p: sec(0.95, 0.12, -0.38, 0.1) },
-    { z: -3.7, p: sec(1.3, 0.34, -0.52, 0.12) },
-    { z: -1.7, p: sec(1.46, 0.5, -0.56, 0.14) },
-    { z: -0.8, p: sec(1.5, 1.16, -0.56, 0.36) },
-    { z: 0.9, p: sec(1.5, 1.2, -0.56, 0.36) },
-    { z: 1.5, p: sec(1.56, 0.74, -0.56, 0.16) },
-    { z: 3.25, p: sec(1.6, 0.7, -0.52, 0.14) },
-    { z: 3.55, p: sec(1.3, 0.5, -0.36, 0.12) },
-  ], 0, (i, k) => {
-    if (i === 2 && (k === 2 || k === 1 || k === 3)) return 2; // windscreen and quarter lights
-    if (i === 3 && (k === 1 || k === 3)) return 2; // side glass
-    if (i === 4 && k === 2) return 2; // rear screen
-    if (i === 1 && k === 2) return 1; // bonnet panel in livery
-    if ((i === 3 || i === 5) && (k === 0 || k === 4)) return 1; // door and flank panels
-    if (k === 6 || k === 5 || k === 7) return 4; // undertray
-    return 0;
-  });
-  // ram bar across the nose
-  box(out, -1.15, 1.15, -0.3, -0.06, -4.52, -4.28, 4);
-  box(out, -0.9, 0.9, -0.02, 0.07, -4.36, -4.3, 3);
-  // roof light bar on a plinth, antenna mast
-  box(out, -0.95, 0.95, 1.2, 1.27, -0.3, 0.2, 4);
-  box(out, -0.55, 0.3, 1.27, 1.4, -0.25, 0.45, 4);
-  box(out, 0.9, 0.96, 1.2, 2.3, 0.6, 0.66, 4);
-  // tail light bar
-  box(out, -1.1, 1.1, 0.22, 0.36, 3.55, 3.6, 6);
-  for (const sx of [-1, 1]) {
-    const m = (a, b) => (sx > 0 ? [a, b] : [-b, -a]);
-    // thruster blocks: square, louvred, bolted on
-    loft(out, [
-      { z: -0.7, p: sec(0.42, 0.34, -0.4, 0.1, sx * 2.25) },
-      { z: -0.2, p: sec(0.62, 0.56, -0.58, 0.12, sx * 2.25) },
-      { z: 3.2, p: sec(0.64, 0.58, -0.58, 0.12, sx * 2.25) },
-      { z: 3.65, p: sec(0.52, 0.46, -0.46, 0.1, sx * 2.25) },
-    ], 0, (i, k) => (i === 0 ? 4 : i === 2 ? 4 : k === 2 ? 1 : k === 6 ? 4 : 0));
-    // intake mouth and louvres
-    let [x0, x1] = m(1.92, 2.58);
-    box(out, x0, x1, -0.3, 0.26, -0.78, -0.66, 4);
-    for (let k = 0; k < 4; k++) { [x0, x1] = m(2.86, 2.93); box(out, x0, x1, -0.36, 0.36, 0.2 + k * 0.62, 0.5 + k * 0.62, 4); }
-    // stub pylon joining block to hull, with a trim light
-    [x0, x1] = m(1.4, 1.75); box(out, x0, x1, -0.22, 0.24, 0.1, 3.0, 0);
-    [x0, x1] = m(1.5, 1.7); box(out, x0, x1, 0.24, 0.28, 0.4, 1.6, 3);
-    // forward lift pods with headlamps
-    loft(out, [
-      { z: -3.9, p: sec(0.3, 0.02, -0.5, 0.08, sx * 1.78) },
-      { z: -3.5, p: sec(0.4, 0.14, -0.62, 0.1, sx * 1.78) },
-      { z: -2.0, p: sec(0.4, 0.14, -0.62, 0.1, sx * 1.78) },
-      { z: -1.7, p: sec(0.3, 0.02, -0.5, 0.08, sx * 1.78) },
-    ], 0, (i, k) => (k === 6 ? 3 : 0));
-    [x0, x1] = m(1.5, 2.06); box(out, x0, x1, -0.3, -0.16, -3.96, -3.9, 3);
-    // rear lift emitters under the thrusters
-    [x0, x1] = m(1.9, 2.6); box(out, x0, x1, -0.62, -0.58, 0.6, 2.6, 3);
-    // slab fins and a plank of a spoiler
-    [x0, x1] = m(1.16, 1.3); 
-    plate(out, [[2.3, 0.7], [2.95, 1.12], [3.55, 1.12], [3.5, 0.7]], x0, x1, (u, v, tt) => new THREE.Vector3(tt, v, u), 0);
-    // door ribs
-    for (let k = 0; k < 3; k++) { [x0, x1] = m(1.5, 1.56); box(out, x0, x1, -0.4, 0.5, -1.4 + k * 0.5 - 0.04, -1.4 + k * 0.5 + 0.04, 4); }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(out.pos, 3));
-  g.setAttribute('normal', new THREE.Float32BufferAttribute(out.nor, 3));
-  g.setAttribute('aMat', new THREE.Float32BufferAttribute(out.mat, 1));
-  return g;
 }
 
 const sVert = /* glsl */ `
@@ -232,7 +117,9 @@ void main(){
     float on = step(.5, fract(ph * 2. + side * .5)) * step(fract(ph * 8.), .55);
     base = vec3(.01); em = mix(uGlow, vec3(1., .12, .06), side) * (.25 + 5. * on);
   }
-  else { base = vec3(.01); em = vec3(1., .07, .03) * (1.6 + 1.6 * uBoost); }
+  else if (vMat < 6.5) { base = vec3(.01); em = vec3(1., .07, .03) * (1.6 + 1.6 * uBoost); }
+  else if (vMat < 7.5) { base = vec3(.02); em = vec3(.85, .93, 1.) * 3.2; }
+  else { base = vec3(.02); em = vec3(1., .52, .1) * 1.7; }
   // beads of rain crawling back along the hull
   float beads = smoothstep(.72, .9, vnoise(vec2(vP.x * 9., vP.z * 5. - uTime * 6.)));
   rough = mix(rough, .02, beads * .6 * uRain);
@@ -272,7 +159,7 @@ varying vec2 vUv;
 void main(){
   vUv = uv;
   vec4 mv = modelViewMatrix * vec4(0., 0., 0., 1.);
-  mv.xy += position.xy * uSize;
+  mv.xy += position.xy * uSize * length(modelMatrix[0].xyz);
   gl_Position = projectionMatrix * mv;
 }`;
 const flFrag = /* glsl */ `
@@ -340,40 +227,35 @@ function tailGeo() {
   return g;
 }
 
-let GEO = null;
+const UP_K = 0.45;   // the nozzle radius the plume was drawn for
 
 export class Ship {
-  constructor({ hull = 0x16191d, livery = 0x8d949c, glow = 0x35c8ff } = {}) {
-    GEO ??= buildGeometry();
+  constructor({ model = 0, hull = 0x16191d, livery = 0x8d949c, glow = 0x35c8ff } = {}) {
     this.u = {
       ...G,
-      uHull: { value: new THREE.Color(hull) },
-      uLivery: { value: new THREE.Color(livery) },
-      uGlow: { value: new THREE.Color(glow) },
+      uHull: { value: new THREE.Color() },
+      uLivery: { value: new THREE.Color() },
+      uGlow: { value: new THREE.Color() },
       uUnder: { value: new THREE.Color(0, 0, 0) },
       uBoost: { value: 0 },
-      uSeed: { value: Math.random() * 100 },
+      uSeed: { value: 0 },
       uDecal: { value: decals() },
-      uSize: { value: 2.3 },
+      uSize: { value: 2.7 },
     };
     this.group = new THREE.Group();
     this.group.scale.set(0.74, 0.86, 0.86);
-    const body = new THREE.Mesh(GEO, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: sVert, fragmentShader: sFrag, side: THREE.DoubleSide }));
-    this.group.add(body);
+    this.body = new THREE.Mesh(bodyGeometry(model), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: sVert, fragmentShader: sFrag, side: THREE.DoubleSide }));
+    this.group.add(this.body);
     const add = { blending: THREE.AdditiveBlending, depthWrite: false, transparent: true };
     const plGeo = new THREE.CylinderGeometry(0.05, 0.3, 1, 10, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5);
     const plMat = new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: plVert, fragmentShader: plFrag, side: THREE.DoubleSide, ...add });
+    const flGeo = new THREE.PlaneGeometry(1, 1);
     const flMat = new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: flVert, fragmentShader: flFrag, ...add });
-    this.plumes = [];
-    for (const sx of [-1, 1]) {
-      const p = new THREE.Mesh(plGeo, plMat);
-      p.position.set(sx * 2.25, 0.1, 3.55);
-      this.plumes.push(p);
-      this.group.add(p);
-      const f = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), flMat);
-      f.position.set(sx * 2.25, 0.1, 3.75);
-      f.frustumCulled = false;
-      this.group.add(f);
+    this.jets = [];
+    for (let i = 0; i < MAX_NOZZLES; i++) {
+      const jet = { plume: new THREE.Mesh(plGeo, plMat), flare: new THREE.Mesh(flGeo, flMat), k: 1 };
+      this.jets.push(jet);
+      this.group.add(jet.plume, jet.flare);
     }
     // spray torn off the wet deck: rides the road, not the hull
     this.spray = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: spVert, fragmentShader: spFrag, side: THREE.DoubleSide, ...add }));
@@ -388,10 +270,31 @@ export class Ship {
     this.group.traverse((o) => { o.layers.set(1); o.frustumCulled = false; });
     // dynamics
     this.lat = 0; this.latV = 0; this.h = 1.5; this.hV = 0; this.roll = 0; this.pitch = 0; this.yawSlip = 0;
+    this.become({ model, hull, livery, glow });
+  }
+
+  // put this driver in another car: body, burners, paint, and a fresh set of dents and stencils
+  become({ model, hull, livery, glow }) {
+    this.model = model;
+    this.body.geometry = bodyGeometry(model);
+    this.u.uHull.value.set(hull);
+    this.u.uLivery.value.set(livery);
+    this.u.uGlow.value.set(glow);
+    this.u.uSeed.value = Math.random() * 100;
+    this.jets.forEach((jet, i) => {
+      const n = MODELS[model].nozzles[i];
+      jet.plume.visible = jet.flare.visible = !!n;
+      if (!n) return;
+      jet.k = n.r / UP_K;
+      jet.plume.position.set(n.x, n.y, n.z);
+      jet.flare.position.set(n.x, n.y, n.z + 0.2);
+      jet.flare.scale.setScalar(jet.k);
+    });
+    this.setBoost(this.u.uBoost.value);
   }
 
   setBoost(b) {
     this.u.uBoost.value = b;
-    for (const p of this.plumes) p.scale.set(1.4 + b * 0.5, 1.4 + b * 0.5, 2 + 5 * b);
+    for (const { plume, k } of this.jets) plume.scale.set((1.4 + b * 0.5) * k, (1.4 + b * 0.5) * k, (2 + 5 * b) * (0.55 + 0.45 * k));
   }
 }

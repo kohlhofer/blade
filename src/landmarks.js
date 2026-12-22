@@ -3,6 +3,11 @@ import { G, COMMON } from './glsl.js';
 import { newFrame } from './track.js';
 import { signAtlas, tileRect, H_TILES, adTextures, LOGO_TILES } from './signs.js';
 import { mulberry } from './util.js';
+import { creatureGeometry, creatureVert, creatureFrag, creatureDepthFrag, CREATURES, SHEER } from './creatures.js';
+import { bodyGeometry, MODELS } from './bodies.js';
+import { Mass } from './massing.js';
+import { instanceParts } from './city.js';
+import { flareStack, buildFires, fireMat } from './stacks.js';
 
 // Set pieces strung along the route: holograms the size of buildings, searchlights, gas flares.
 const ADD = { blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, side: THREE.DoubleSide };
@@ -268,8 +273,8 @@ void main(){
 
 // ---- wire solid -----------------------------------------------------------------------------
 const wireVert = /* glsl */ `
-attribute vec3 aB; varying vec3 vB; varying vec3 vView;
-void main(){ vB = aB; vec4 mv = modelViewMatrix * vec4(position, 1.); vView = mv.xyz; gl_Position = projectionMatrix * mv; }`;
+attribute vec3 aB; varying vec3 vB; varying vec3 vView; uniform float uBurst;
+void main(){ vB = aB; vec4 mv = modelViewMatrix * vec4(position + normal * uBurst + sign(position) * abs(normal) * uBurst * .6, 1.); vView = mv.xyz; gl_Position = projectionMatrix * mv; }`;
 const wireFrag = /* glsl */ `
 ${COMMON}
 ${HOLO}
@@ -279,12 +284,22 @@ void main(){
   vec3 fw = fwidth(vB);
   vec3 e = smoothstep(fw * 2.2 + .012, fw * .6, vB);
   float w = max(e.x, max(e.y, e.z));
-  vec3 col = uTint * (w * 3.2 + .05) + vec3(1.) * pow(w, 6.) * .8;
+  vec3 col = uTint * (w * 1.15 + .03) + vec3(1.) * pow(w, 6.) * .12;
   col *= holo(vView, uSeed) * veil(vView);
   gl_FragColor = vec4(col, 1.);
 }`;
+const plateFrag = /* glsl */ `
+${COMMON}
+${HOLO}
+uniform vec3 uTint; uniform float uSeed; uniform float uTeeth;
+varying vec2 vUv; varying vec3 vView;
+void main(){
+  float a = atan(vUv.y - .5, vUv.x - .5) / 6.2831853;
+  float t = mix(1., step(.55, fract(a * 72. + uTime * .4)), uTeeth);
+  gl_FragColor = vec4(uTint * t * 1.6 * holo(vView, uSeed) * veil(vView), 1.);
+}`;
 function wireGeo(g) {
-  g = g.toNonIndexed();
+  g = g.index ? g.toNonIndexed() : g.clone();
   const n = g.attributes.position.count;
   const b = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) b[i * 3 + (i % 3)] = 1;
@@ -307,43 +322,6 @@ void main(){
 const beamVert = /* glsl */ `
 varying vec2 vUv; varying vec3 vView; varying vec3 vN;
 void main(){ vUv = uv; vN = normalMatrix * normal; vec4 mv = modelViewMatrix * vec4(position, 1.); vView = mv.xyz; gl_Position = projectionMatrix * mv; }`;
-const fireFrag = /* glsl */ `
-${COMMON}
-uniform float uPhase; uniform float uSeed;
-varying vec2 vUv; varying vec3 vView;
-void main(){
-  vec2 p = vUv - vec2(.5, 0.);
-  float t = uPhase;
-  float rise = t * 1.3;
-  // a rolling ball of burning gas: treated as a sphere so it has a lit core, a curling skin and a sooty edge
-  vec2 c = vec2(p.x * 2.1, (p.y - .1 - rise * .26) * 1.5);
-  float grow = .2 + .32 * smoothstep(0., .5, t);
-  vec2 s = c / grow;
-  float r = length(s);
-  float z = sqrt(max(1. - r * r, 0.));
-  // noise mapped over the sphere and rolled upward and outward, so the surface turns over instead of sliding
-  vec2 sp = vec2(atan(s.x, z + .25), s.y * .9) * 1.6;
-  float roll = uTime * .9 + t * 2.;
-  float n1 = fbm(sp * 2.2 + vec2(uSeed, -roll));
-  float n2 = fbm(sp * 5.5 + vec2(-uSeed, -roll * 1.8) + n1 * 1.5);
-  float edge = r + (n1 - .5) * .75 + (n2 - .5) * .3;
-  float body = smoothstep(1., .55, edge);
-  float heat = body * (.25 + .75 * z) * (.45 + .9 * n2) * (1. - smoothstep(.25, .9, t) * .8);
-  // the stem of flame feeding it from the stack tip
-  float stem = smoothstep(.09, .0, abs(p.x + (n1 - .5) * .06) - .015 - p.y * .08) * smoothstep(.0, .03, p.y) * smoothstep(.12 + rise * .26, .0, p.y - .05);
-  heat = max(heat, stem * (.6 + .6 * n2));
-  float life = smoothstep(0., .06, t) * (1. - smoothstep(.5, 1., t));
-  vec3 fire = mix(vec3(.5, .03, .0), vec3(1., .3, .04), smoothstep(.1, .5, heat));
-  fire = mix(fire, vec3(1., .85, .5), smoothstep(.55, 1., heat));
-  vec3 col = fire * heat * life * 6.;
-  // soot swallowing the skin as it cools, and the glow it throws into the smog around it
-  col *= 1. - .7 * smoothstep(.35, .9, t) * smoothstep(.5, .1, n2);
-  float halo = exp(-length(vec2(p.x, p.y - .16 - rise * .2)) * 5.5) * life;
-  col += vec3(1., .32, .07) * halo * .55;
-  col *= smoothstep(.5, .4, abs(p.x)) * smoothstep(1., .85, vUv.y);
-  float d = length(vView);
-  gl_FragColor = vec4(col * exp(-d * uFogDensity * .3), 1.);
-}`;
 const hazeFrag = /* glsl */ `
 ${COMMON}
 uniform vec3 uTint; uniform float uSeed;
@@ -387,14 +365,17 @@ export class Landmarks {
       this.slab.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       this.slab.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     }
-    this.box = new THREE.BoxGeometry(1, 1, 1);
+    this.shared = new Set([this.koiGeo, this.plane, this.vbox, this.slab, ...Array.from({ length: CREATURES }, (_, k) => creatureGeometry(k))]);
     this.pillarMat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
       uniforms: { ...G },
       vertexShader: `varying vec3 vView; varying vec3 vP; void main(){ vP = position; vec4 mv = modelViewMatrix * vec4(position,1.); vView = mv.xyz; gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `${COMMON} varying vec3 vView; varying vec3 vP; void main(){ vec3 c = vec3(.01,.011,.013); c += vec3(1.,.12,.05) * step(.48, vP.y) * 2.; gl_FragColor = vec4(applyFog(c, vView, 1.), 1.); }`,
     });
   }
 
+  // the buildings' own material, for set pieces made of the same parts
+  useBuildings(mat) { this.bMat = mat; this.keep = new Set([this.pillarMat, fireMat, mat]); }
   mat(vs, fs, uniforms) {
     return new THREE.ShaderMaterial({ uniforms: { ...G, ...uniforms }, vertexShader: vs, fragmentShader: fs, ...ADD });
   }
@@ -474,6 +455,95 @@ export class Landmarks {
         d.applyQuaternion(m.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
         u.uLook.value.set(THREE.MathUtils.clamp(d.x * 1.6, -1, 1), THREE.MathUtils.clamp(d.y * 1.6, -1, 1));
       };
+    } else if (lm.type === 7 + CREATURES) {
+      // a showroom: next year's car as a wire drawing, coming apart and going back together on a turntable
+      const u = { uTint: { value: tint }, uSeed: { value: seed }, uBurst: { value: 0 } };
+      const m = new THREE.Group(), k = 7.5 + rnd() * 2;
+      const car = new THREE.Mesh(wireGeo(bodyGeometry(Math.floor(rnd() * MODELS.length))), this.mat(wireVert, wireFrag, u));
+      m.add(car);
+      for (const [r0, r1] of [[6.2, 6.35], [6.9, 6.95], [7.4, 7.9]]) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 72, 1).rotateX(-Math.PI / 2).translate(0, -1.2, 0), this.mat(ringVert, plateFrag, { uTint: { value: tint2 }, uSeed: { value: seed }, uTeeth: { value: r0 > 7 ? 1 : 0 } }));
+        ring.frustumCulled = false; m.add(ring);
+      }
+      car.frustumCulled = false;
+      m.scale.setScalar(k);
+      m.position.copy(F.up).multiplyScalar(48 + rnd() * 14).addScaledVector(F.right, lm.side * rnd() * 14);
+      g.add(m);
+      update = (t) => { car.rotation.y = t * 0.32 + seed; m.rotation.x = 0.2; u.uBurst.value = Math.pow(0.5 + 0.5 * Math.sin(t * 0.6 + seed), 4) * 0.55; };
+    } else if (lm.type >= 7) {
+      // the menagerie: a bath duck, a sea turtle, a tyrannosaur, jellyfish, a whale, a dragon, a lotus
+      const kind = lm.type - 7;
+      const L = [78 + rnd() * 24, 64 + rnd() * 12, 106 + rnd() * 10, 62 + rnd() * 16, 125 + rnd() * 20, 235 + rnd() * 40, 58 + rnd() * 14][kind];
+      const u = { uTint: { value: tint }, uSeed: { value: seed }, uKind: { value: kind } };
+      const geo = creatureGeometry(kind);
+      const m = new THREE.Group();
+      const solid = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: { ...G, ...u }, vertexShader: creatureVert, fragmentShader: creatureDepthFrag, side: THREE.DoubleSide, transparent: true, colorWrite: false }));
+      const skin = new THREE.Mesh(geo, this.mat(creatureVert, creatureFrag(COMMON, HOLO), u));
+      solid.renderOrder = 3; skin.renderOrder = 4;
+      solid.frustumCulled = skin.frustumCulled = false;
+      if (SHEER[kind]) m.add(skin); else m.add(solid, skin);
+      if (kind === 3) for (const [x, y, z, k] of [[0.7, 0.35, -0.9, 0.55], [-0.75, 0.6, 0.7, 0.42]]) {   // a couple of young ones
+        const c = new THREE.Mesh(geo, this.mat(creatureVert, creatureFrag(COMMON, HOLO), { uTint: { value: tint2 }, uSeed: { value: seed + x * 9 }, uKind: { value: kind } }));
+        c.position.set(x, y, z); c.scale.setScalar(k); c.renderOrder = 4; c.frustumCulled = false; m.add(c);
+      }
+      m.scale.setScalar(L);
+      g.add(m);
+      const face = new THREE.Matrix4(), nose = new THREE.Vector3(), q = new THREE.Quaternion(), e = new THREE.Euler();
+      const heading = (fr) => m.quaternion.setFromRotationMatrix(face.makeBasis(nose.copy(fr.fwd).negate(), fr.up, fr.right.clone().negate()));
+      if (kind === 0) {
+        // bobbing over the road, turning a little to show its good side
+        const lat = lm.side * (10 + rnd() * 25), up = 34 + rnd() * 14, a0 = lm.side * 0.75;
+        heading(F);
+        const q0 = m.quaternion.clone(), at = F.up.clone().multiplyScalar(up).addScaledVector(F.right, lat);
+        update = (t) => {
+          m.position.copy(at); m.position.y += Math.sin(t * 1.1 + seed) * 3;
+          m.quaternion.copy(q0).multiply(q.setFromEuler(e.set(Math.sin(t * 0.8 + seed) * 0.09, a0 + Math.sin(t * 0.23 + seed) * 0.5, Math.sin(t * 1.1 + seed + 1) * 0.07)));
+        };
+      } else if (kind === 3 || kind === 6) {
+        const up = kind === 3 ? 88 + rnd() * 16 : 40 + rnd() * 12, lat = lm.side * rnd() * (kind === 3 ? 10 : 16);
+        const at = F.up.clone().multiplyScalar(up).addScaledVector(F.right, lat);
+        update = (t) => {
+          m.position.copy(at); m.position.y += Math.sin(t * (kind === 3 ? 0.85 : 0.4) + seed) * 5;
+          m.rotation.set(kind === 3 ? Math.sin(t * 0.3 + seed) * 0.12 : 0.28, t * 0.12 + seed, 0);
+        };
+      } else if (kind === 4 || kind === 5) {
+        // down the street overhead: the whale takes its time, the dragon does not
+        const fr = newFrame(), up = kind === 4 ? 46 + rnd() * 12 : 58 + rnd() * 14, v = kind === 4 ? 9 : 30;
+        let s = lm.s;
+        update = (t, cam, dt = 0) => {
+          s = Math.max(s - v * dt, 8);
+          this.track.frame(s, fr);
+          const a = t * 0.3 + seed;
+          m.position.copy(fr.pos).sub(g.position).addScaledVector(fr.right, Math.sin(a) * 7); m.position.y += up + Math.sin(t * 0.45 + seed) * 5;
+          fr.fwd.y = 0; fr.fwd.normalize(); fr.up.set(0, 1, 0); fr.right.crossVectors(fr.fwd, fr.up);
+          heading(fr);
+          m.quaternion.multiply(q.setFromEuler(e.set(Math.cos(a) * (kind === 4 ? 0.3 : 0.12), -Math.cos(a) * 0.12, kind === 4 ? -0.1 : -0.06)));
+        };
+      } else if (kind === 1) {
+        // swimming down the street toward you, nose low so the shell shows, weaving and banking as it goes
+        const fr = newFrame(), up = 32 + rnd() * 10;
+        let s = lm.s;
+        update = (t, cam, dt = 0) => {
+          s = Math.max(s - 11 * dt, 8);
+          this.track.frame(s, fr);
+          const a = t * 0.42 + seed;
+          m.position.copy(fr.pos).sub(g.position).addScaledVector(fr.right, Math.sin(a) * 13); m.position.y += up + Math.sin(t * 0.6 + seed) * 4;
+          heading(fr);
+          m.quaternion.multiply(q.setFromEuler(e.set(Math.cos(a + 0.5) * 0.45, -Math.cos(a) * 0.3, -0.34 + Math.sin(t * 0.6 + seed) * 0.08)));
+        };
+      } else {
+        // it walks up the road to meet you, one foot either side
+        const fr = newFrame();
+        let s = lm.s;
+        update = (t, cam, dt = 0) => {
+          s = Math.max(s - 9 * dt, 8);
+          this.track.frame(s, fr);
+          fr.right.set(-fr.fwd.z, 0, fr.fwd.x).normalize(); fr.up.set(0, 1, 0); fr.fwd.crossVectors(fr.up, fr.right);
+          heading(fr);
+          m.position.copy(fr.pos).sub(g.position); m.position.y -= 2;
+        };
+      }
+      update(0, null, 0);
     } else if (lm.type === 6) {
       // a company's mark hung over the road, turning or staring you down
       const w = 110 + rnd() * 70;
@@ -533,38 +603,21 @@ export class Landmarks {
       }
       update = (t) => { for (const b of beams) { const a = b.a + t * b.w; b.m.rotation.set(Math.sin(a) * b.tilt, 0, Math.cos(a * 0.8) * b.tilt); } };
     } else {
-      // flare stacks: a refinery burning off into the rain
-      const n = 1 + Math.floor(rnd() * 3);
-      const fl = [];
+      // flare stacks: a refinery burning off into the rain, two or three together, piped to each other
+      const n = 2 + Math.floor(rnd() * 2), M = new Mass(rnd, 0, 0), fires = [], tops = [];
+      const lat = lm.side * (95 + rnd() * 110), y0 = -F.pos.y;
       for (let i = 0; i < n; i++) {
-        const lat = lm.side * (110 + rnd() * 190) * (i === 1 ? -1 : 1);
-        const top = 290 + rnd() * 170;
-        const st = new THREE.Mesh(this.box, this.pillarMat);
-        const H = F.pos.y + top + 40;
-        st.scale.set(15, H, 15);
-        const base = new THREE.Vector3().copy(F.right).multiplyScalar(lat).add(new THREE.Vector3(0, 0, (rnd() - 0.5) * 260));
-        base.y = top - H / 2;
-        st.position.copy(base);
-        g.add(st);
-        const size = 230 + rnd() * 150;
-        const u = { uPhase: { value: 2 }, uSeed: { value: rnd() * 50 }, uSize: { value: new THREE.Vector2(size, size * 1.5) } };
-        const f = new THREE.Mesh(this.plane, this.mat(bbVert, fireFrag, u));
-        f.position.copy(base);
-        f.position.y = top;
-        f.frustumCulled = false;
-        g.add(f);
-        fl.push({ u, next: rnd() * 3, period: 4 + rnd() * 5 });
+        const r = 6.5 + rnd() * 2.5, x = F.right.x * lat + (rnd() - 0.5) * 20 + lm.side * i * 14, z = F.right.z * lat + (i - (n - 1) / 2) * 62, top = 150 + rnd() * 130;
+        fires.push({ ...flareStack(M, x, y0, z, r, top - y0), size: 105 + rnd() * 45, seed: rnd() });
+        if (i) for (const [y, t] of [[30, 3], [34, 1.8], [92, 1.4]]) M.beam([tops[i - 1].x, y, tops[i - 1].z], [x, y + 3, z], t);
+        tops.push({ x, z });
       }
-      update = (t, cam, dt) => {
-        for (const f of fl) {
-          f.next -= dt;
-          if (f.next < 0) { f.next = f.period * (0.6 + Math.random()); f.u.uPhase.value = 0; }
-          f.u.uPhase.value += dt / 2.6;
-        }
-      };
+      for (const p of M.parts) p.seed ??= seed;
+      for (const im of instanceParts(M.parts, this.bMat)) g.add(im);
+      g.add(buildFires(fires));
     }
     let light = null;
-    if (lm.type <= 3 || lm.type === 6) {
+    if (lm.type <= 3 || lm.type >= 6) {
       // what it throws: colour onto the road and the cars under it, and a ball of lit smog around it
       const up = lm.type === 1 ? 8 : 55;
       light = { x: g.position.x + F.up.x * up, y: g.position.y + up, z: g.position.z + F.up.z * up, r: tint.r, g: tint.g, b: tint.b, pw: lm.type === 1 ? 1.2 : 2.6 };
@@ -587,7 +640,7 @@ export class Landmarks {
     for (const l of this.live) {
       if (l.update) l.update(time, camera, dt);
       if (l.s < S - 760) {
-        l.g.traverse((o) => { if (o.material && o.material !== this.pillarMat) o.material.dispose(); if (o.geometry && o.geometry !== this.koiGeo && o.geometry !== this.plane && o.geometry !== this.box && o.geometry !== this.vbox && o.geometry !== this.slab) o.geometry.dispose(); });
+        l.g.traverse((o) => { if (o.isInstancedMesh) o.dispose(); if (o.material && !this.keep.has(o.material)) o.material.dispose(); if (o.geometry && !this.shared.has(o.geometry)) o.geometry.dispose(); });
         this.scene.remove(l.g);
         l.dead = true;
       }

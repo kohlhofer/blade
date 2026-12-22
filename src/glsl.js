@@ -57,7 +57,12 @@ float fbm(vec2 p){
   return s;
 }
 
-float seaH(vec2 p){ p += vec2(uTime * 3., uTime * 1.3); return fbm(p / 950.) * 230. + fbm(p / 240. + 9.) * 60. - 240.; }
+// Swell of the cloud tops. Nothing finer than the deck's own mesh can carry, so that a wall standing in it
+// and the deck around it agree on where the surface is.
+float seaH(vec2 p){
+  p += vec2(uTime * 3., uTime * 1.3);
+  return (vnoise(p / 950.) * .5 + vnoise(p / 470. + 3.7) * .25 + vnoise(p / 235. + 8.1) * .125 + .055) * 230. + (vnoise(p / 240. + 9.) * .5 + .22) * 60. - 240.;
+}
 // The hauler's floods: one hard light. uLampMap holds, for each bearing round the lamp, the nearest
 // block standing in the way (distance, base, top), so the shafts are cut by the real towers.
 float lampShadow(vec3 wp){
@@ -135,19 +140,49 @@ float fogAmtK(float dist, float wy, float k){
 }
 float fogAmt(float dist, float wy){ return fogAmtK(dist, wy, 1.); }
 vec3 worldDir(vec3 viewPos){ return transpose(mat3(viewMatrix)) * normalize(viewPos); }
+// The cloud tops at a point: h and nn are the swell's height and slope there.
+vec3 seaShade(vec2 wp, float h, vec3 nn, vec3 V, float dist){
+  vec2 p = wp + vec2(uTime * 3., uTime * 1.3);
+  // fine billows on top of the swell the mesh carries, fading out with distance
+  float fine = smoothstep(2600., 300., dist);
+  vec2 q = p / 110.;
+  float d0 = vnoise(q), dx = vnoise(q + vec2(.35, 0.)) - d0, dz = vnoise(q + vec2(0., .35)) - d0;
+  vec3 n = normalize(nn + vec3(-dx, 0., -dz) * 46. * fine);
+  float h0 = h + (d0 - .5) * 22. * fine;
+  float dawn = max(dot(n, normalize(vec3(0., .16, -1.))), 0.);
+  float rim = pow(1. - max(dot(n, -V), 0.), 3.);
+  vec3 col = vec3(.5, .56, .66) * (clearSky(n) * 1.6 + vec3(.006, .008, .013));
+  col += vec3(.85, .3, .09) * (pow(dawn, 2.) * .22 + rim * dawn * .3);
+  // the city burning through from below where the deck runs thin
+  float thin = smoothstep(-90., -215., h0);
+  float patchy = .35 + .65 * vnoise(p / 1300. + 40.);
+  col += uCityGlow * thin * patchy * 2.6;
+  vec2 fc = cameraPosition.xz + uFlashDir.xz * 1900.;
+  col += vec3(.55, .66, 1.) * uFlash * exp(-dot(wp - fc, wp - fc) / 2.2e6) * (1.2 + thin);
+  return mix(col, skyBase(V), fogAmt(dist, 700. + h));
+}
+vec3 seaSlope(vec2 p, float h){ return vec3(h - seaH(p + vec2(40., 0.)), 22., h - seaH(p + vec2(0., 40.))); }
 vec3 applyFogK(vec3 col, vec3 viewPos, float amount, float k){
   float dist = length(viewPos);
   vec3 wd = transpose(mat3(viewMatrix)) * (viewPos / dist);
   float wy = cameraPosition.y + wd.y * dist;
-  if (uClear > .01) {
-    // anything standing in the cloud tops sinks into them softly instead of being cut off
+  col = mix(col, skyBase(wd), fogAmtK(dist, wy, k) * amount);
+  if (uClear > .01 && wy < 1000. && dist > 15.) {
+    // Whatever stands in the cloud tops wears their exact colour at the waterline, so there is no line.
+    // Above it mist climbs the walls in slow tongues, higher here than there.
     vec2 wxz = cameraPosition.xz + wd.xz * dist;
-    float sh = 700. + seaH(wxz);
-    float k = smoothstep(sh + 85., sh - 10., wy) * uClear;
-    vec3 cloud = vec3(.5, .56, .66) * (clearSky(vec3(0., 1., 0.)) * 1.6 + vec3(.006, .008, .013)) + uCityGlow * .5;
-    col = mix(col, cloud, k * k);
+    float sh = seaH(wxz), up = wy - 700. - sh;
+    if (up < 270.) {
+      vec2 q = vec2((wxz.x + wxz.y) * .016 + uTime * .03, wy * .011 - uTime * .045);
+      float n = vnoise(q) * .65 + vnoise(q * 2.7 + 9.) * .35;
+      float reach = 80. + 190. * smoothstep(.25, .8, n);
+      float m = 1. - smoothstep(12., 12. + reach, up);
+      m = max(m * m * (3. - 2. * m), .45 * exp(-max(up, 0.) / 95.)) * smoothstep(270., 200., up);
+      m *= uClear * smoothstep(15., 180., dist);
+      if (m > .002) col = mix(col, seaShade(wxz, sh, seaSlope(wxz, sh), wd, dist), m);
+    }
   }
-  return mix(col, skyBase(wd), fogAmtK(dist, wy, k) * amount);
+  return col;
 }
 vec3 applyFog(vec3 col, vec3 viewPos, float amount){ return applyFogK(col, viewPos, amount, 1.); }
 `;

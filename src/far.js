@@ -107,6 +107,10 @@ export class Megas {
       add(0, 0, 0, w, h, w, tp);
       add(0, h, 0, w * tp * 0.8, 46, w * tp * 0.8, 0.9);
       for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(sx * w * 0.3, 0, sz * w * 0.3, w * 0.17, h * 0.72, w * 0.17, 0.5);
+      // terraces cut round it, and a ramp of blocks up the middle of each face
+      const at = (t) => w * (1 + (tp - 1) * t);
+      for (const t of [0.22, 0.42, 0.6, 0.78]) add(0, h * t, 0, at(t) + 26, 11, at(t) + 26);
+      for (let k = 0; k < 6; k++) { const t = k / 6, o = at(t) / 2 - 30; for (const sg of [-1, 1]) { add(sg * o, h * t, 0, 90, h * 0.13, w * 0.12, 0.9); add(0, h * t, sg * o, w * 0.12, h * 0.13, 90, 0.9); } }
       for (const sx of [-1, 1]) { add(sx * w * tp * 0.3, h + 46, 0, 9, 120 + rnd() * 80, 9, 0.3); add(sx * w * tp * 0.3, h + 170 + rnd() * 70, 0, 12, 12, 12, 1, 1); }
       dockY = h * 0.45;
     } else if (type === 1) {
@@ -120,6 +124,9 @@ export class Megas {
       const n = 5 + Math.floor(rnd() * 4);
       for (let i = 0; i < n; i++) A((i / (n - 1) - 0.5) * w * 0.94, 0, 0, 34, h + 40, d + 70, 0.8);
       for (const sx of [-1, 1]) A(sx * w * 0.47, h + 44, 0, 12, 12, 12, 1, 1);
+      // a skyline of its own along the ridge, and docks hung off the face
+      for (let i = 0; i < 9; i++) { const u = (i / 8 - 0.5) * w * 0.66; A(u, h + 60, (rnd() - 0.5) * d * 0.3, 26 + rnd() * 50, 30 + rnd() * 120, 40 + rnd() * 40, 0.8 + rnd() * 0.2); }
+      for (let i = 0; i < 6; i++) A((rnd() - 0.5) * w * 0.8, h * (0.25 + rnd() * 0.5), 0, 60 + rnd() * 90, 22, d + 90 + rnd() * 90);
       dockY = h * 0.6;
     } else {
       // needles: a cluster of towers that go up through the cloud, tied together by bridges
@@ -129,6 +136,9 @@ export class Megas {
         const x = (rnd() - 0.5) * 620, z = (rnd() - 0.5) * 620, w = 150 + rnd() * 110, h = 720 + rnd() * 520;
         add(x, 0, z, w, h * 0.55, w, 0.82);
         add(x, h * 0.55, z, w * 0.82 * 0.8, h * 0.45, w * 0.82 * 0.8, 0.7);
+        for (const t of [0.18, 0.36]) add(x, h * t, z, w * (1.12 - 0.33 * t), 14, w * (1.12 - 0.33 * t));
+        for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(x + sx * w * 0.36, h * 0.55, z + sz * w * 0.36, w * 0.14, 60 + rnd() * 60, w * 0.14, 0.4);
+        add(x, h * 0.8, z, w * 0.72, 18, w * 0.72); add(x, h, z, w * 0.3, 34, w * 0.3, 0.6);
         add(x, h, z, 8, 90, 8, 0.3);
         add(x, h + 90, z, 12, 12, 12, 1, 1);
         if (i) { const by = Math.min(h, ph) * (0.3 + rnd() * 0.3), dx = x - px, dz = z - pz; if (Math.abs(dx) > Math.abs(dz)) add((x + px) / 2, by, (z + pz) / 2, Math.abs(dx), 26, 30); else add((x + px) / 2, by, (z + pz) / 2, 30, 26, Math.abs(dz)); }
@@ -152,6 +162,8 @@ export class Megas {
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
     g.add(im);
+    const banks = cloudBanks(B);
+    if (banks) g.add(banks);
 
     // traffic: lanes of lights running in from over the road, at several heights
     const lanes = 2 + Math.floor(rnd() * 3), pos = [], bb = [], pp = [];
@@ -199,6 +211,84 @@ export class Megas {
 }
 const CELL = 2300;
 
+// ---- banks of cloud drawn up around whatever comes through the deck
+const bankMat = new THREE.ShaderMaterial({
+  uniforms: { ...G }, transparent: true, depthWrite: false,
+  vertexShader: /* glsl */ `
+    ${COMMON}
+    attribute vec4 aC; attribute vec4 aS; // centre x, z, size, tower top; tower x, z, seed, lift
+    varying vec2 vQ; varying vec3 vView; varying vec2 vXZ; varying float vSeed; varying float vA; varying float vIn; varying float vUp;
+    void main(){
+      vec4 w = modelMatrix * vec4(aC.x, 0., aC.y, 1.);
+      vec3 t = (modelMatrix * vec4(aS.x, aC.w, aS.y, 1.)).xyz;
+      float a = uTime * .02 * (fract(aS.z * 7.) - .5);
+      w.xz = t.xz + mat2(cos(a), -sin(a), sin(a), cos(a)) * (w.xz - t.xz);
+      float sea = 700. + seaH(w.xz);
+      w.y = sea + aS.w * aC.z + sin(uTime * .16 + aS.z * 40.) * aC.z * .04;
+      vXZ = w.xz; vSeed = aS.z; vQ = position.xy;
+      vec4 mv = viewMatrix * w;
+      float d = length(mv.xyz);
+      vIn = exp(-length(w.xz - t.xz) / aC.z);
+      vA = uClear * smoothstep(sea - 10., sea + 60., t.y) * smoothstep(60., 320., d) * smoothstep(5200., 3600., d);
+      // each puff is wholly before or behind its tower, never through it; one drifting past the side fades across
+      vec2 away = normalize(t.xz - cameraPosition.xz), off = w.xz - t.xz;
+      float f = -dot(away, off) / max(length(off), 1.);
+      vA *= smoothstep(.04, .4, abs(f));
+      vec2 o = position.xy * aC.z * vec2(1., .5) * step(.001, vA);
+      mv.xy += o;
+      vUp = w.y - sea + viewMatrix[1][0] * o.x + viewMatrix[1][1] * o.y;
+      vView = mv.xyz;
+      gl_Position = projectionMatrix * mv;
+      vec4 z = projectionMatrix * vec4(mv.xy, min(mv.z + sign(f) * aC.z * .9, -20.), 1.);
+      gl_Position.z = z.z / z.w * gl_Position.w;
+    }`,
+  fragmentShader: /* glsl */ `
+    ${COMMON}
+    varying vec2 vQ; varying vec3 vView; varying vec2 vXZ; varying float vSeed; varying float vA; varying float vIn; varying float vUp;
+    void main(){
+      float r = length(vQ);
+      if (r > 1. || vA < .004) discard;
+      vec2 q = vQ * vec2(2.2, 1.5) + vSeed * 60. + vec2(uTime * .02, -uTime * .015);
+      float n = fbm(q + fbm(q * 1.3 + 5.) * .8);
+      float a = smoothstep(0., .95, (1. - r * r) * 1.15 - (1. - n) * .7) * .85 * vA * smoothstep(-6., 42., vUp);
+      float h = seaH(vXZ);
+      // the crown of each bank catches the sky, its foot is the deck itself
+      vec3 slope = mix(seaSlope(vXZ, h), vec3(vQ.x * 22., 22., -10.), .35 * smoothstep(-.2, .7, vQ.y));
+      vec3 col = seaShade(vXZ, h, slope, worldDir(vView), length(vView));
+      float crown = smoothstep(-.35, .75, vQ.y + (n - .5) * .8);
+      col = mix(col, col * 1.5 + clearSky(normalize(vec3(vQ.x * .5, .12, -1.))) * .1, crown);
+      // windows buried in the cloud light it from inside
+      col += vec3(1., .55, .22) * .05 * vIn * n * (.6 + .4 * sin(vSeed * 90.));
+      gl_FragColor = vec4(col, a);
+    }`,
+});
+// parts are boxes standing at x, y, z in a group whose origin is at height oy; null when none reaches the deck
+export function cloudBanks(parts, oy = 0) {
+  const T = [];
+  for (const p of [...parts].sort((a, b) => b.w - a.w)) {
+    const top = p.y + p.h;
+    if (top + oy < CLOUD_TOP - 60 || p.y + oy > CLOUD_TOP - 40 || p.w < 9) continue;
+    const near = T.find((t) => Math.hypot(t.x - p.x, t.z - p.z) < (t.w + p.w) * 0.4);
+    if (near) near.top = Math.max(near.top, top); else T.push({ x: p.x, z: p.z, w: Math.max(p.w, p.d), top });
+  }
+  if (!T.length) return null;
+  const c = [], s = [];
+  for (const t of T) {
+    const n = 11, h = Math.abs(Math.sin(t.x * 12.9898 + t.z * 78.233) * 43758.5453) % 1;
+    for (let i = 0; i < n; i++) {
+      const u = (h * 17 + i * 0.618) % 1, a = ((i + u * 0.7) / n) * Math.PI * 2, far = i % 3 === 2, r = t.w * (far ? 1.2 + 0.9 * u : 0.4 + 0.5 * u), size = Math.min(t.w, 170) * (far ? 1.5 : 1.0 + 0.8 * ((u * 5.3) % 1)) + 45;
+      c.push(t.x + Math.cos(a) * r, t.z + Math.sin(a) * r, size, t.top); s.push(t.x, t.z, u, far ? -0.02 : 0.02 + 0.24 * ((u * 9.1) % 1));
+    }
+  }
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+  g.setAttribute('aC', new THREE.InstancedBufferAttribute(new Float32Array(c), 4)); g.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(s), 4));
+  g.instanceCount = c.length / 4;
+  const m = new THREE.Mesh(g, bankMat);
+  m.frustumCulled = false; m.renderOrder = -1;
+  return m;
+}
+
 // ---- the top of the cloud deck
 export function makeCloudSea() {
   const H = '';
@@ -211,8 +301,8 @@ export function makeCloudSea() {
       void main(){
         vec4 w = modelMatrix * vec4(position, 1.);
         vec2 p = w.xz;
-        float h0 = seaH(p), e = 40.;
-        vNn = vec3(h0 - seaH(p + vec2(e, 0.)), e * .55, h0 - seaH(p + vec2(0., e)));
+        float h0 = seaH(p);
+        vNn = seaSlope(p, h0);
         vH = h0;
         w.y = ${CLOUD_TOP}. + h0;
         vW = w.xyz;
@@ -224,28 +314,7 @@ export function makeCloudSea() {
       ${COMMON}
       varying vec3 vW; varying vec3 vView; varying vec3 vNn; varying float vH;
       void main(){
-        vec2 p = vW.xz + vec2(uTime * 3., uTime * 1.3);
-        float dist = length(vView);
-        // fine billows on top of the swell the mesh carries, fading out with distance
-        float fine = smoothstep(2600., 300., dist);
-        vec2 q = p / 110.;
-        float d0 = vnoise(q), dx = vnoise(q + vec2(.35, 0.)) - d0, dz = vnoise(q + vec2(0., .35)) - d0;
-        vec3 n = normalize(vNn + vec3(-dx, 0., -dz) * 46. * fine);
-        float h0 = vH + (d0 - .5) * 22. * fine;
-        vec3 V = worldDir(vView);
-        vec3 L = normalize(vec3(0., .16, -1.));
-        float dawn = max(dot(n, L), 0.);
-        float rim = pow(1. - max(dot(n, -V), 0.), 3.);
-        vec3 col = vec3(.5, .56, .66) * (clearSky(n) * 1.6 + vec3(.006, .008, .013));
-        col += vec3(.85, .3, .09) * (pow(dawn, 2.) * .22 + rim * dawn * .3);
-        // the city burning through from below where the deck runs thin
-        float thin = smoothstep(-90., -215., h0);
-        float patchy = .35 + .65 * vnoise(p / 1300. + 40.);
-        col += uCityGlow * thin * patchy * 2.6;
-        vec2 fc = cameraPosition.xz + uFlashDir.xz * 1900.;
-        col += vec3(.55, .66, 1.) * uFlash * exp(-dot(vW.xz - fc, vW.xz - fc) / 2.2e6) * (1.2 + thin);
-        // wisps: the crests thin out against the sky
-        col = mix(col, skyBase(V), fogAmt(dist, vW.y));
+        vec3 col = seaShade(vW.xz, vH, vNn, worldDir(vView), length(vView));
         gl_FragColor = vec4(col, 1.);
       }`,
   });

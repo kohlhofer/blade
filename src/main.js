@@ -10,6 +10,8 @@ import { makeSky, makeGround, makeRain } from './fx.js';
 import { Post } from './post.js';
 import { Landmarks } from './landmarks.js';
 import { Hauler } from './hauler.js';
+import { Barges } from './barges.js';
+import { Skylands } from './skyland.js';
 import { createAudio } from './audio.js';
 
 const errBox = document.getElementById('err');
@@ -124,6 +126,9 @@ const hauler = new Hauler(scene, track, SEED, Q.has('hauler'));
 const BUMP_W = 4.3, BUMP_L = 8.6;
 let nextBump = 0, heroLine;
 const bumpStat = { worst: 0, hits: 0, touch: 0, maxRoll: 0 };
+const barges = new Barges(scene, track, paletteAt);
+const skylands = new Skylands(scene, track, SEED % 65536, city.bMat, Q.has('sky') ? +Q.get('sky') : undefined);
+landmarks.useBuildings(city.bMat);
 const pack = { mode: 'free', t: 0, dur: Q.has('pack') ? 1 : 10 + rnd() * 10, side: 1 };
 const _sr = new THREE.Vector3(), _su = new THREE.Vector3();
 function gantrySign(group, F, gy, ox, oy, oz, P) {
@@ -155,16 +160,28 @@ function updateTrack(s) {
 const hero = new Ship({ hull: 0x15181c, livery: 0x8f969e, glow: 0x39c6ff });
 scene.add(hero.group);
 scene.add(hero.spray);
-const RIVALS = [
-  { hull: 0x17140f, livery: 0x9a7412, glow: 0x39c6ff },
-  { hull: 0x161210, livery: 0x7a2416, glow: 0x39c6ff },
-  { hull: 0x12150f, livery: 0x4c5a32, glow: 0x39c6ff },
-].map((o, i) => {
-  const sh = new Ship(o);
+// what else is on the road: body, paint, burner colour
+const GARAGE = [
+  { model: 0, hull: 0x161210, livery: 0x7a2416, glow: 0x39c6ff }, { model: 0, hull: 0x12150f, livery: 0x4c5a32, glow: 0x39c6ff },
+  { model: 1, hull: 0x101114, livery: 0xa33a12, glow: 0xff8a3c }, { model: 1, hull: 0x1c1d20, livery: 0x9aa3a8, glow: 0x9a7bff },
+  { model: 2, hull: 0x1d1c19, livery: 0x8a8578, glow: 0x39c6ff }, { model: 2, hull: 0x14181a, livery: 0x22606a, glow: 0xffa04a },
+  { model: 3, hull: 0x17140f, livery: 0x9a7412, glow: 0x5ab4ff }, { model: 3, hull: 0x191413, livery: 0x6e1f18, glow: 0xff7a30 },
+  { model: 4, hull: 0x14161b, livery: 0x35507c, glow: 0x7f8cff }, { model: 4, hull: 0x1a1a1a, livery: 0xa8a294, glow: 0x3cf0d0 },
+  { model: 5, hull: 0x15130e, livery: 0xb07a10, glow: 0x39c6ff }, { model: 5, hull: 0x111412, livery: 0x2f6a4c, glow: 0x39c6ff },
+  { model: 6, hull: 0x1b1916, livery: 0xb0451a, glow: 0xb48cff }, { model: 6, hull: 0x15181b, livery: 0x2c7484, glow: 0xff9a4a },
+];
+// a car nobody else on the road is driving
+function fromGarage(taken) {
+  const free = GARAGE.filter((o) => !taken.includes(o.model));
+  return free[Math.floor(rnd() * free.length)];
+}
+const RIVALS = [0, 1, 2].reduce((all, i) => {
+  const sh = new Ship(fromGarage([0, ...all.map((r) => r.ship.model)]));
   scene.add(sh.group);
   scene.add(sh.spray);
-  return { ship: sh, ph: rnd() * 100, base: [90, -70, 220][i], amp: 120 + rnd() * 160, w: 0.03 + rnd() * 0.035, lane: (i - 1) * 5.5, off: [90, -70, 220][i], lat: (i - 1) * 5.5, v: 0 };
-});
+  all.push({ ship: sh, ph: rnd() * 100, base: [90, -70, 220][i], amp: 120 + rnd() * 160, w: 0.03 + rnd() * 0.035, lane: (i - 1) * 5.5, off: [90, -70, 220][i], lat: (i - 1) * 5.5, v: 0 });
+  return all;
+}, []);
 
 // ---------------------------------------------------------------- reflections
 const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
@@ -545,6 +562,10 @@ function updateFlight(dt) {
       if (j > 1.5 && Math.abs(ds) < 60 && time > nextBump) { nextBump = time + 0.6; bumpStat.hits++; audio.pass('wall', dir, clamp(j / 8, 0.3, 0.9)); }
     } else {
       // nose to tail: the one behind is held off the one ahead
+    // out of sight, somebody else takes the slot
+    const away = r.off < -170 || r.off > 330;
+    if (away && !r.away && shot.mode !== 'flyby') { r.away = true; r.ship.become(fromGarage(RIVALS.map((o) => o.ship.model))); }
+    else if (Math.abs(r.off) < 100) r.away = false;
       const dir = ds >= 0 ? 1 : -1;
       if (A.h) { B.off += dir * penS; B.v = dir > 0 ? Math.max(B.v, 0) : Math.min(B.v, 0); }
       else { A.off -= dir * penS * 0.5; B.off += dir * penS * 0.5; const m = (A.v + B.v) / 2; A.v = m; B.v = m; }
@@ -617,6 +638,7 @@ function updateLampMap() {
       if (B[k + 5] < deck) continue;
       const cx = (x0 + x1) / 2 - lx, cz = (z0 + z1) / 2 - lz;
       const dc = Math.hypot(cx, cz);
+  for (const l of barges.lights) add(l.x, l.y, l.z, l.r, l.g, l.b, l.pw, 200);
       if (dc > 640 || (lx > x0 && lx < x1 && lz > z0 && lz < z1)) continue;
       const ac = Math.atan2(cz, cx), hs = Math.atan2(Math.hypot(x1 - x0, z1 - z0) / 2, Math.max(dc, 1));
       const b0 = Math.floor(((ac - hs) / TAU + 0.5) * 512), b1 = Math.ceil(((ac + hs) / TAU + 0.5) * 512);
@@ -692,6 +714,8 @@ function frame(now) {
   shipU.uShipFwdV.value.copy(shipFwd).transformDirection(camera.matrixWorldInverse);
   shipU.uBoost.value = boost;
   hero.u.uUnder.value.copy(paletteAt(S).edge).multiplyScalar(0.25);
+  barges.update(S, time);
+  skylands.update(S);
 
   updateEnv(_v3.copy(shipPos).addScaledVector(UP, 2.5));
 
@@ -715,7 +739,7 @@ function frame(now) {
   }
 }
 window.__audio = audio;
-window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, G };
+window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, G };
 window.__cam = camera;
 window.__shot = shot;
 window.__lm = () => ({ all: track.landmarks.map((l) => [Math.round(l.s), l.type, !!l.done, !!l.tun]), live: landmarks.live.map((l) => [Math.round(l.s), l.g.children.length]) });

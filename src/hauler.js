@@ -17,7 +17,9 @@ void main(){
   float rib = smoothstep(.1, .0, abs(fract(vP.z * .25) - .5) - .42);
   vec3 base = vec3(.05, .048, .045) * (.5 + .8 * fbm(vP.xz * .4 + vP.y)) * (1. - .5 * rib);
   vec3 col = base * (skyBase(N) * 2.5 + uFogGlow * .8);
-  if (vMat > 1.5) col = vec3(1., .12, .05) * (1. + step(.5, fract(uTime * .8)) * 2.);   // marker lamps
+  if (vMat > 3.5) col = vec3(.35, .75, 1.) * 5.;                                        // burners
+  else if (vMat > 2.5) col = vec3(1., .66, .32) * 1.6 * step(.2, fract(vP.x * .55)) * step(.25, fract(vP.z * .5));   // bridge windows
+  else if (vMat > 1.5) col = vec3(1., .12, .05) * (1. + step(.5, fract(uTime * .8)) * 2.);   // marker lamps
   else if (vMat > .5) col = uCol * 9.;                                                  // flood lenses
   gl_FragColor = vec4(applyFog(col, vView, 1.), 1.);
 }`;
@@ -52,15 +54,40 @@ void main(){
 
 function hullGeo() {
   const parts = [], mats = [];
-  const add = (w, h, d, x, y, z, m) => { const g = new THREE.BoxGeometry(w, h, d).translate(x, y, z).toNonIndexed(); parts.push(g); mats.push(m); };
-  add(16, 9, 14, 0, 2, -30, 0);            // cab block
-  add(12, 2, 10, 0, 7.5, -30, 0);
+  const put = (g, m) => { parts.push(g.index ? g.toNonIndexed() : g); mats.push(m); };
+  const add = (w, h, d, x, y, z, m) => put(new THREE.BoxGeometry(w, h, d).translate(x, y, z), m);
+  const cyl = (r0, r1, len, x, y, z, m, n = 12) => put(new THREE.CylinderGeometry(r0, r1, len, n).rotateX(Math.PI / 2).translate(x, y, z), m);   // r0 aft, r1 forward
+  // cab: a stepped bow, wraparound bridge, aerials
+  add(16, 9, 12, 0, 2, -29, 0); add(14, 6, 3, 0, 0.5, -36, 0);
+  add(13, 3.4, 9, 0, 8.2, -29, 0); add(13.3, 1.5, 9.3, 0, 8.5, -29, 3); add(14, 0.7, 10, 0, 10.2, -29, 0);
+  add(4, 3, 4, 3, 12, -27, 0); add(0.4, 11, 0.4, -4, 15, -27, 0); add(3.4, 0.3, 0.3, -4, 17, -27, 0); add(0.8, 0.8, 0.8, -4, 20.6, -27, 2);
   add(4, 14, 4, 0, -3, -18, 0);            // spine
-  for (let i = 0; i < 4; i++) add(18, 13, 15, 0, 0, -8 + i * 17, 0);   // containers
+  // the load: containers in odd sizes, tanks lashed in between, one bay empty
+  const load = [[18, 13, 15, 0], [15, 10, 15, -1.5], null, [18, 12, 15, 0]];
+  load.forEach((c, i) => {
+    const z = -8 + i * 17;
+    if (!c) { for (const sx of [-1, 1]) { cyl(4.2, 4.2, 14, sx * 4.4, -1.6, z, 0, 14); for (const o of [-4, 4]) cyl(4.45, 4.45, 0.7, sx * 4.4, -1.6, z + o, 0, 14); } return; }
+    const [w, h, d, y] = c;
+    add(w, h, d, 0, y, z, 0);
+    for (let k = -3; k <= 3; k++) for (const sx of [-1, 1]) add(0.5, h - 0.6, 0.7, sx * (w / 2 + 0.2), y, z + k * 2.2, 0);
+    if (i % 3 === 0) add(w * 0.6, 1.4, d * 0.5, 1, y + h / 2 + 0.7, z, 0);
+  });
+  // gallows frames over the load
+  for (const z of [-17, 0.5, 17.5, 35, 52]) { add(20.5, 1.1, 1.1, 0, 8.4, z, 0); for (const sx of [-1, 1]) add(1.1, 16, 1.1, sx * 10, 0.4, z, 0); }
   add(22, 3, 78, 0, -8, 12, 0);            // keel
-  for (const sx of [-1, 1]) { add(5, 5, 16, sx * 12, -7, -20, 0); add(5, 5, 16, sx * 12, -7, 40, 0); add(1, 1, 1, sx * 11, 7, 50, 2); add(1, 1, 1, sx * 8.2, 7, -37, 2); }
-  for (const sx of [-1, 0, 1]) add(3, 2, 0.6, sx * 4.5, -1, -37.2, 1);  // nose floods
-  for (let i = 0; i < 4; i++) for (const sx of [-1, 1]) add(0.6, 2, 3, sx * 9.2, -5.5, -8 + i * 17, 1); // flank floods
+  for (let k = 0; k < 9; k++) add(24, 1, 1.4, 0, -8.6, -24 + k * 9, 0);
+  for (const sx of [-1, 1]) {
+    // four turbines on stub wings, burning aft
+    for (const z of [-20, 40]) {
+      add(8, 1.4, 6, sx * 14, -6.5, z, 0);
+      cyl(3.0, 3.7, 15, sx * 18.4, -6.5, z, 0, 14); cyl(3.9, 3.9, 1.6, sx * 18.4, -6.5, z - 6, 0, 14); cyl(3.4, 3.4, 1, sx * 18.4, -6.5, z + 2, 0, 14);
+      cyl(2.2, 2.2, 0.4, sx * 18.4, -6.5, z + 7.6, 4, 14);
+    }
+    add(1, 1, 1, sx * 11, 9.4, 52, 2); add(1, 1, 1, sx * 8.2, 5, -37, 2); add(0.8, 0.8, 0.8, sx * 22.4, -6.5, -20, 2);
+    add(1.2, 11, 9, sx * 9, 8, 50, 0);     // tail fins
+  }
+  for (const sx of [-1, 0, 1]) add(3, 2, 0.6, sx * 4.5, -1, -37.7, 1);  // nose floods
+  for (let i = 0; i < 4; i++) for (const sx of [-1, 1]) add(0.6, 2, 3, sx * 11.2, -5.5, -8 + i * 17, 1); // flank floods
   const n = parts.reduce((a, g) => a + g.attributes.position.count, 0);
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), mat = new Float32Array(n);
   let o = 0;
@@ -106,6 +133,7 @@ export class Hauler {
       this.wait -= dt;
       G.uLampCol.value.setScalar(0);
       if (this.wait > 0 || tunnel > 0.01 || this.track.inTunnel(S - 200, S + 1600)) return;
+      if (this.track.climbAt(S) > 0.5 || this.track.climbAt(S + 2400) > 0.5) return;   // the islands have that sky
       // a new run: oncoming or being overtaken, left or right, cold arc light or sodium
       this.t = 0;
       this.side = rnd() < 0.5 ? -1 : 1;
