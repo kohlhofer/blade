@@ -122,8 +122,8 @@ const landmarks = new Landmarks(scene, track, paletteAt, SEED);
 const hauler = new Hauler(scene, track, SEED, Q.has('hauler'));
 
 const BUMP_W = 4.3, BUMP_L = 8.6;
-let nextBump = 0;
-const bumpStat = { worst: 0, hits: 0 };
+let nextBump = 0, heroLine;
+const bumpStat = { worst: 0, hits: 0, touch: 0, maxRoll: 0 };
 const pack = { mode: 'free', t: 0, dur: Q.has('pack') ? 1 : 10 + rnd() * 10, side: 1 };
 const _sr = new THREE.Vector3(), _su = new THREE.Vector3();
 function gantrySign(group, F, gy, ox, oy, oz, P) {
@@ -186,8 +186,17 @@ const audio = createAudio();
 // start screen: the flight is already running behind it; the first click or key starts the sound
 const intro = document.getElementById('intro'), ctl = document.getElementById('ctl');
 const bMusic = document.getElementById('bMusic'), bFx = document.getElementById('bFx');
+const SHOTS = 10;
 let started = Q.has('nointro'), musicOn = true, fxOn = true, ctlT = 0;
 if (started) intro.remove();
+else {
+  // a band of stills from the flight, doubled so it scrolls without a seam
+  const reel = document.getElementById('reel');
+  for (let k = 0; k < 2; k++) for (let i = 1; i <= SHOTS; i++) {
+    const im = new Image(); im.loading = 'lazy'; im.alt = ''; im.src = `${import.meta.env.BASE_URL}shots/${i}.jpg`;
+    reel.appendChild(im);
+  }
+}
 function begin() {
   if (!started) { started = true; intro.classList.add('gone'); setTimeout(() => intro.remove(), 1600); }
   audio.start();
@@ -433,8 +442,17 @@ function updateFlight(dt) {
 
   track.frame(S, F);
   const cAhead = track.at(S + 45).curv;
-  const line = padLane ?? clamp(cAhead * 620, -5.6, 5.6) + 1.6 * noise1(time * 0.17, 5);
-  const acc = (line - hero.lat) * 5.5 - hero.latV * 4.2;
+  let line = padLane ?? clamp(cAhead * 620, -5.6, 5.6) + 1.6 * noise1(time * 0.17, 5);
+  // the hero drives too: it gives way to anyone alongside, just ahead, or closing from behind
+  for (const r of RIVALS) {
+    const near = r.off > -16 - Math.max(r.v, 0) * 0.8 && r.off < 18 + Math.max(-r.v, 0) * 1.2;
+    if (!near || Math.abs(line - r.lat) >= 5.6) continue;
+    let side = Math.abs(hero.lat - r.lat) > 0.6 ? Math.sign(hero.lat - r.lat) : r.lat > 0 ? -1 : 1;
+    if (Math.abs(r.lat + side * 5.6) > 7.3 && Math.abs(hero.lat - r.lat) < 3) side = -side;   // no room that side
+    line = clamp(r.lat + side * 5.6, -7.3, 7.3);
+  }
+  heroLine = damp(heroLine ?? line, line, 3, dt);
+  const acc = (heroLine - hero.lat) * 5.5 - hero.latV * 4.2;
   hero.latV += acc * dt;
   hero.lat += hero.latV * dt;
 
@@ -478,17 +496,18 @@ function updateFlight(dt) {
     else if (pack.mode === 'train') { tOff = -150 + pack.t * 30 - i * 15; tLat = clamp(hero.lat + pack.side * 6.5, -7.2, 7.2); }
     else if (pack.mode === 'duel' && i < 2) {
       const L = RIVALS[lead], isLead = i === lead;
-      if (isLead) { tOff = 31 + 6 * Math.sin(time * 0.2); tLat = line + pack.side * 2.5; }
-      else if (ph < 0.45) { tOff = L.off - 11; tLat = L.lat; slip = 1; }               // tucked into the tow
-      else { tOff = L.off + 14 * smooth(0.45, 0.9, ph) - 11 * (1 - smooth(0.45, 0.9, ph)); tLat = L.lat - pack.side * 5.2 * (1 - smooth(0.82, 1, ph)); slip = 0.6; }   // out and past
+      if (isLead) { tOff = 31 + 6 * Math.sin(time * 0.2); tLat = line * 0.5 + pack.side * 3.2; }
+      else if (ph < 0.45) { tOff = L.off - 12.5; tLat = L.lat; slip = 1; r.out = 0; }               // tucked into the tow
+      else { if (!r.out) r.out = Math.abs(r.lat - L.lat) > 0.8 ? Math.sign(r.lat - L.lat) : -pack.side;   // go round on the side it is already on
+        const go = smooth(0.7, 0.93, ph); tOff = L.off + 18 * go - 12.5 * (1 - go); tLat = L.lat + r.out * 5.8 * smooth(0.45, 0.52, ph) * (1 - smooth(11, 15, r.off - L.off)); slip = 0.6; }   // pull out first, then go by, then tuck in ahead   // out and past
     }
     let v = clamp((tOff - r.off) * 0.7, -30, 36);
     if (r.off > -26 && r.off < -4 && Math.abs(v) < 16) v = v < -1 ? -16 : 16;   // never loiter where the chase camera sits
     r.v = damp(r.v, v, 1.5, dt);
     r.off += r.v * dt;
     // room for everyone: never through the hero, never through each other
-    if (Math.abs(r.off) < 34 && Math.abs(tLat - hero.lat) < 5.5) tLat = hero.lat + (tLat > hero.lat ? 5.5 : -5.5);
-    for (let j = 0; j < i; j++) { const o = RIVALS[j]; if (Math.abs(o.off - r.off) < 9 && Math.abs(tLat - o.lat) < 4.8) tLat = o.lat + (tLat >= o.lat ? 4.8 : -4.8); }
+    if (Math.abs(r.off) < 16 && Math.abs(tLat - hero.lat) < 5.2) tLat = hero.lat + (r.lat > hero.lat ? 5.2 : -5.2);
+    for (let j = 0; j < RIVALS.length; j++) { if (j === i) continue; const o = RIVALS[j]; if (Math.abs(o.off - r.off) < 10.2 && Math.abs(tLat - o.lat) < 5.2) tLat = o.lat + ((Math.abs(r.lat - o.lat) > 0.4 ? r.lat > o.lat : i > j) ? 5.2 : -5.2); }
     tLat = clamp(tLat, -7.5, 7.5);
     // steer like the hero does: a damped spring toward a line that itself moves smoothly
     r.tl = r.tl === undefined ? tLat : damp(r.tl, tLat, 1.6, dt);
@@ -519,9 +538,10 @@ function updateFlight(dt) {
       // side by side: shove apart, trade sideways speed, lean away
       const dir = dl >= 0 ? 1 : -1, wA = A.h ? 0.3 : 0.5;
       const vA = A.h ? hero.latV : A.lv || 0, vB = B.lv || 0, rel = (vB - vA) * dir;
-      const j = rel < 0 ? -rel * 0.7 : 0;
-      if (A.h) { hero.lat -= dir * penL * wA; hero.latV -= dir * j * wA; } else { A.lat -= dir * penL * wA; A.lv = vA - dir * j * wA; A.rl -= dir * 0.05; }
-      B.lat += dir * penL * (1 - wA); B.lv = vB + dir * j * (1 - wA); B.rl = (B.rl || 0) + dir * 0.05;
+      const j = rel < 0 ? -rel * 0.7 : 0, kick = Math.min(j * 0.02, 0.1);
+      bumpStat.touch++; { const k = `${a}-${b}`; (bumpStat.pairs ||= {})[k] = (bumpStat.pairs[k] || 0) + 1; bumpStat.last = { ph: +ph.toFixed(2), ds: +ds.toFixed(1), dl: +dl.toFixed(2), mode: pack.mode }; }
+      if (A.h) { hero.lat -= dir * penL * wA; hero.latV -= dir * j * wA; } else { A.lat -= dir * penL * wA; A.lv = vA - dir * j * wA; A.rl = clamp(A.rl - dir * kick, -0.6, 0.6); }
+      B.lat += dir * penL * (1 - wA); B.lv = vB + dir * j * (1 - wA); B.rl = clamp((B.rl || 0) + dir * kick, -0.6, 0.6);
       if (j > 1.5 && Math.abs(ds) < 60 && time > nextBump) { nextBump = time + 0.6; bumpStat.hits++; audio.pass('wall', dir, clamp(j / 8, 0.3, 0.9)); }
     } else {
       // nose to tail: the one behind is held off the one ahead
@@ -536,6 +556,7 @@ function updateFlight(dt) {
     if (pl > 0 && ps > 0) bumpStat.worst = Math.max(bumpStat.worst, Math.min(pl, ps));
   }
   for (const r of RIVALS) placeShip(r.ship, Math.max(S + r.off, 8), r.lat, 1.5 + 0.08 * Math.sin(time * 2.3 + r.ph), r.rl, 0, r.yw);
+  for (const r of RIVALS) bumpStat.maxRoll = Math.max(bumpStat.maxRoll, Math.abs(r.rl));
   wake *= G.uRain.value;
 
   tunnelAmt = damp(tunnelAmt, F.tun, 3, dt);
@@ -694,7 +715,7 @@ function frame(now) {
   }
 }
 window.__audio = audio;
-window.__dbg = { bumpStat, track, city, megas, landmarks, trackChunks, hauler, G };
+window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, G };
 window.__cam = camera;
 window.__shot = shot;
 window.__lm = () => ({ all: track.landmarks.map((l) => [Math.round(l.s), l.type, !!l.done, !!l.tun]), live: landmarks.live.map((l) => [Math.round(l.s), l.g.children.length]) });

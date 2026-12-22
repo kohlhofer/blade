@@ -20,8 +20,16 @@
   #intro dl { display: grid; grid-template-columns: auto auto; gap: 2px 26px; margin: 0 auto 38px; width: max-content; text-align: left; }
   #intro dt { color: #ffb347; text-align: right; }
   #intro dd { margin: 0; color: rgba(205, 225, 240, .72); }
-  #intro .go { color: #7fd8ff; animation: pulse 2.2s ease-in-out infinite; }
-  @keyframes pulse { 50% { opacity: .35 } }
+  #intro > div:first-child { padding-bottom: 150px; }
+  #intro .go { font: 600 13px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .5em; text-transform: uppercase; color: #05080c; background: #ffb347; border: 0; padding: 18px 34px 18px 40px; cursor: pointer; box-shadow: 0 0 34px rgba(255, 170, 60, .55), 0 0 0 1px rgba(255, 210, 150, .6) inset; animation: pulse 2.4s ease-in-out infinite; transition: background .2s, transform .2s; }
+  #intro .go span { letter-spacing: 0; margin-left: 6px; opacity: .6; }
+  #intro .go:hover, #intro .go:focus-visible { background: #ffd08a; transform: scale(1.04); outline: none; }
+  @keyframes pulse { 50% { box-shadow: 0 0 60px rgba(255, 170, 60, .9), 0 0 0 1px rgba(255, 210, 150, .6) inset; } }
+  #band { position: absolute; left: 0; right: 0; bottom: 34px; overflow: hidden; -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+  #reel { display: flex; gap: 12px; width: max-content; animation: reel 70s linear infinite; }
+  #reel img { height: 104px; aspect-ratio: 2 / 1; object-fit: cover; display: block; border: 1px solid rgba(190, 215, 235, .18); opacity: .82; }
+  @keyframes reel { to { transform: translateX(-50%); } }
+  @media (max-height: 560px) { #band { display: none; } #intro > div:first-child { padding-bottom: 0; } }
   #ctl { position: fixed; right: 20px; bottom: 16px; display: flex; gap: 10px; opacity: 0; transition: opacity .6s; pointer-events: none; z-index: 4; }
   #ctl.on { opacity: 1; pointer-events: auto; }
   #ctl button { font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .28em; text-transform: uppercase; color: rgba(205, 225, 240, .85); background: rgba(8, 12, 18, .55); border: 1px solid rgba(190, 215, 235, .3); padding: 9px 12px; cursor: pointer; }
@@ -42,8 +50,9 @@
       <dt>S</dt><dd>sound effects on / off</dd>
       <dt>F</dt><dd>fullscreen</dd>
     </dl>
-    <div class="go">click or press enter to begin</div>
+    <button class="go" id="go" autofocus>Enter <span>&crarr;</span></button>
   </div>
+  <div id="band"><div id="reel"></div></div>
 </div>
 <div id="ctl"><button id="bMusic"></button><button id="bFx"></button></div>
 <div id="view"></div>
