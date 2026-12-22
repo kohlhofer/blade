@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { G, COMMON, farTwin } from './glsl.js';
 import { mulberry, pick } from './util.js';
+import { NEON_H, NEON_V } from './house.js';
 
 // Invented brands and fragments. Some of them remember things you people wouldn't believe.
 const KANJI = ['雨の中の涙', '記憶', '夢', '新世界', '夜市', '未来', '瞬間', '銀河', '電気羊', '鳩', '光', '薬局', '酒', '時間', '消える', '麺', '喫茶', '永遠', '影', '眼', '機械', '夜明け', '静寂', '煙', '海', '星', '火', '深夜食堂', '空中都市', '人造'];
@@ -64,7 +65,12 @@ function buildAtlas(seed) {
     ctx.save();
     ctx.beginPath(); ctx.rect(x, y, 128, 512); ctx.clip();
     frame(x, y, 128, 512, Math.floor(rnd() * 4));
-    if (rnd() < 0.72) {
+    if (NEON_V[i]) {
+      ctx.translate(x + 64, y + 256);
+      ctx.rotate(Math.PI / 2);
+      fitText(ctx, NEON_V[i], FONTS[0], 800, 430, 84);
+      glowText(NEON_V[i], 0, 4, '#f00');
+    } else if (rnd() < 0.72) {
       let t = pick(rnd, rnd() < 0.7 ? KANJI : KATA);
       if (t.length < 3 && rnd() < 0.6) t += pick(rnd, KANJI);
       const chars = [...t].slice(0, 6);
@@ -87,7 +93,10 @@ function buildAtlas(seed) {
     ctx.beginPath(); ctx.rect(x, y, 512, 128); ctx.clip();
     frame(x, y, 512, 128, Math.floor(rnd() * 4));
     const kind = rnd();
-    if (kind < 0.55) {
+    if (NEON_H[i]) {
+      fitText(ctx, NEON_H[i], FONTS[0], 800, 440, 84);
+      glowText(NEON_H[i], x + 256, y + 66, '#f00');
+    } else if (kind < 0.55) {
       const t = pick(rnd, LATIN);
       fitText(ctx, t, pick(rnd, FONTS), rnd() < 0.3 ? 400 : 800, 440, 76);
       glowText(t, x + 256, y + 66, '#f00');
@@ -176,7 +185,12 @@ void main(){
 // ---- LED boards: generated black-and-white figures and marks, shown on coarse diode matrices
 export const FIG_TILES = 8, LOGO_TILES = 6;
 export const AD_GLSL = /* glsl */ `
-uniform sampler2D uFig; uniform sampler2D uLogo;
+uniform sampler2D uFig; uniform sampler2D uLogo; uniform sampler2D uHouse;
+// our own sheet is in colour, and read at about the size of one diode
+vec3 houseRgb(float tile, vec2 uv){
+  vec2 o = vec2(mod(tile, 4.), 3. - floor(tile / 4.));
+  return textureLod(uHouse, (o + clamp(uv, .01, .99)) / 4., 2.).rgb;
+}
 float adLum(float tile, vec2 uv, float logo){
   uv = clamp(uv, 0., 1.);
   vec3 c;
@@ -219,22 +233,29 @@ void main(){
   // crop the square picture to the board
   vec2 pu = vec2(cuv.x, .5 + (cuv.y - .5) * min(asp, 1.));
   pu.x = .5 + (pu.x - .5) * min(1. / asp, 1.);
-  float l = mix(adLum(cur, pu, vTile.z), adLum(nxt, pu, vTile.z), pick);
-  l = floor(pow(l, .8) * 5. + .5) / 5.;
+  bool house = vTile.z > 1.5;
+  float l = 0.; vec3 ink = vec3(0.);
+  if (house) {
+    ink = mix(houseRgb(cur, pu), houseRgb(nxt, pu), pick);
+    ink = pow(floor(ink * 7. + .5) / 7., vec3(1.7));
+  } else {
+    l = mix(adLum(cur, pu, vTile.z), adLum(nxt, pu, vTile.z), pick);
+    l = floor(pow(l, .8) * 5. + .5) / 5.;
+  }
   float px = max(fwidth(vUv.x) * grid.x, fwidth(vUv.y) * grid.y);
   float led = mix(smoothstep(.5, .26, length(f)), .5, smoothstep(.35, 1., px));
   float deadCol = step(.035, hash11(id.x * 1.7 + seed * 31.));
   float deadPx = step(.012, hash21(id + seed));
   float sweep = 1. + .7 * smoothstep(.035, .0, abs(fract(uv.y + t * .23 + seed) - .5) - .46);
   float mains = .9 + .1 * sin(t * 100. + uv.y * 30.);
-  vec3 col = mix(vC2 * .5, vC1, l) * (l * 3.0 + .035) * led * deadCol * deadPx * sweep * mains * vParam.w;
+  vec3 col = (house ? ink * 2.1 + .012 : mix(vC2 * .5, vC1, l) * (l * 3.0 + .035)) * led * deadCol * deadPx * sweep * mains * vParam.w;
   col *= 1. - .85 * step(.975, hash11(floor(t * 9.) + seed * 3.));
   col += vec3(.004, .005, .006);
   if (!gl_FrontFacing) col = vec3(.005);
   gl_FragColor = vec4(applyFog(col, vView, .72), 1.);
 }`;
-let adMaterial = null;
-export const adTextures = () => ({ uFig: adMaterial.uniforms.uFig, uLogo: adMaterial.uniforms.uLogo });
+let adMaterial = null, uMarks = null;
+export const adTextures = () => ({ uFig: adMaterial.uniforms.uFig, uLogo: adMaterial.uniforms.uLogo, uMarks });
 
 let material = null;
 export const signAtlas = () => material.uniforms.uAtlas.value;
@@ -248,8 +269,9 @@ export function initSigns(seed) {
     side: THREE.DoubleSide,
   });
   const load = (u) => { const tx = new THREE.TextureLoader().load(u); tx.colorSpace = THREE.NoColorSpace; tx.minFilter = THREE.LinearMipmapLinearFilter; return tx; };
+  uMarks = { value: load(import.meta.env.BASE_URL + 'ads/marks.jpg') };
   adMaterial = new THREE.ShaderMaterial({
-    uniforms: { ...G, uFig: { value: load(import.meta.env.BASE_URL + 'ads/figures.jpg') }, uLogo: { value: load(import.meta.env.BASE_URL + 'ads/logos.jpg') } },
+    uniforms: { ...G, uFig: { value: load(import.meta.env.BASE_URL + 'ads/figures.jpg') }, uLogo: { value: load(import.meta.env.BASE_URL + 'ads/logos.jpg') }, uHouse: { value: load(import.meta.env.BASE_URL + 'ads/house.jpg') } },
     vertexShader: adVert, fragmentShader: adFrag, side: THREE.DoubleSide,
   });
 }
@@ -265,7 +287,7 @@ export function buildAds(items) {
     _m.makeBasis(it.r.clone().multiplyScalar(it.w), it.u.clone().multiplyScalar(it.h), _n);
     _m.setPosition(it.p);
     mesh.setMatrixAt(i, _m);
-    tile.set([it.a, it.b, it.logo ? 1 : 0, 0], i * 4);
+    tile.set([it.a, it.b, it.house ? 2 : it.logo ? 1 : 0, 0], i * 4);
     c1.set([it.c1.r, it.c1.g, it.c1.b], i * 3);
     c2.set([it.c2.r, it.c2.g, it.c2.b], i * 3);
     par.set([it.seed, it.res || 64, it.h / it.w, it.gain || 1], i * 4);

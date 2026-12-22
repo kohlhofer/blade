@@ -10,6 +10,7 @@ import { BARGES, ENGINES, bargeGeometry, engineGeometry, engineLean, sail } from
 import { cloudBanks } from '../src/far.js';
 import { buildIsland, THEMES } from '../src/skyland.js';
 import { flareStack } from '../src/stacks.js';
+import { CAMPAIGNS, HOUSE_TILES, NEON_H, NEON_V, campaign } from '../src/house.js';
 import { G, REACH, farTwin } from '../src/glsl.js';
 import { CITY_CHUNK } from '../src/city.js';
 import { LEVELS } from '../src/quality.js';
@@ -157,6 +158,16 @@ test('a crossing barge clears the road, keeps to its canal and never swings fast
       last = o.yaw;
     }
   }
+});
+
+test('our own adverts all get shown, among the others', () => {
+  const seen = new Set(); let ours = 0;
+  for (let i = 0; i < 5000; i++) { const c = campaign(i / 5000); if (c) { ours++; seen.add(c.a); seen.add(c.b); } }
+  assert.equal(seen.size, HOUSE_TILES, 'every poster is in some campaign');
+  for (const t of seen) assert.ok(t >= 0 && t < HOUSE_TILES);
+  assert.ok(ours > 1000 && ours < 2500, `the city keeps most of its boards, got ${ours} of 5000`);
+  for (const c of CAMPAIGNS) assert.notEqual(c.a, c.b);
+  for (const i of [...Object.keys(NEON_H), ...Object.keys(NEON_V)]) assert.ok(+i >= 0 && +i < 32);
 });
 
 test('what is seen from further off fades in further off, and shares everything else', () => {

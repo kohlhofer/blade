@@ -556,7 +556,7 @@ export class Landmarks {
     } else if (lm.type === 6) {
       // a company's mark hung over the road, turning or staring you down
       const w = 110 + rnd() * 70;
-      const u = { uLogo: adTextures().uLogo, uTile: { value: Math.floor(rnd() * LOGO_TILES) }, uTint: { value: tint }, uTint2: { value: tint2 }, uSeed: { value: seed } };
+      const u = { uLogo: (seed * 613) % 1 < 0.5 ? adTextures().uMarks : adTextures().uLogo, uTile: { value: Math.floor(rnd() * LOGO_TILES) }, uTint: { value: tint }, uTint2: { value: tint2 }, uSeed: { value: seed } };
       const m = new THREE.Mesh(this.slab, this.mat(logoVert, logoFrag, u));
       m.scale.set(w, w, 9 + rnd() * 9);
       m.position.copy(F.up).multiplyScalar(w * 0.5 + 22 + rnd() * 30).addScaledVector(F.right, lm.side * rnd() * 50);

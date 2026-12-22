@@ -4,6 +4,7 @@ import { CANAL } from './track.js';
 import { G, COMMON } from './glsl.js';
 import { hashI, noise2, mulberry, clamp, pick } from './util.js';
 import { shapeGeometry, buildMass, dressWalls, chooseKind, STYLE } from './massing.js';
+import { campaign } from './house.js';
 import { FLYERS, flyerGeometry } from './bodies.js';
 import { buildSigns, buildAds, buildHalos, tileRect, V_TILES, H_TILES, FIG_TILES, LOGO_TILES } from './signs.js';
 
@@ -356,8 +357,8 @@ export class City {
         if (topB > 70 && rnd() < (0.2 + 0.4 * clamp(1 - (perp - need) / 160, 0, 1)) * (0.12 + 0.88 * dens)) {
           const flank = rnd() < 0.45;
           const span = flank ? d : w;
-          const sw = Math.min(span * 0.96, 22 + rnd() * 24), sh = Math.min(sw * (0.8 + rnd() * 0.6), topB - 24);
-          const y = clamp(ty + 4 + rnd() * 60, sh / 2 + 16, topB - sh / 2 - 3);
+          let sw = Math.min(span * 0.96, 22 + rnd() * 24), sh = Math.min(sw * (0.8 + rnd() * 0.6), topB - 24);
+          let y = clamp(ty + 4 + rnd() * 60, sh / 2 + 16, topB - sh / 2 - 3);
           const logo = rnd() < 0.22;
           const N = logo ? LOGO_TILES : FIG_TILES;
           const a = Math.floor(rnd() * N), b = (a + 1 + Math.floor(rnd() * (N - 1))) % N;
@@ -365,13 +366,17 @@ export class City {
           const c1 = mono ? WHITE : neon();
           let c2 = mono ? INK : neon();
           if (c2 === c1) c2 = INK;
+          // some of them are ours: square, in colour, and fine enough to read
+          const own = campaign(hashI(Math.round(bx), Math.round(bz), 4401));
+          if (own) { sw = sh = Math.min(span * 0.96, Math.max(sw, 30), topB - 24); y = clamp(y, sh / 2 + 16, topB - sh / 2 - 3); }
           const it = { w: sw, h: sh, a, b, logo, c1, c2, seed: rnd(), res: Math.round(40 + rnd() * 44), gain: 0.8, u: new THREE.Vector3(0, 1, 0) };
+          if (own) Object.assign(it, { house: true, a: own.a, b: own.b, res: 104, c1: new THREE.Color(own.col), c2: new THREE.Color(own.col2) });
           if (sh > 14 && y >= sh / 2 + 16) {
             if (flank) { it.p = new THREE.Vector3(bx - ox - side * (w / 2 + 0.9), y, bz - oz + (rnd() - 0.5) * (d - sw)); it.r = new THREE.Vector3(0, 0, side); }
             else { it.p = new THREE.Vector3(bx - ox + (rnd() - 0.5) * (w - sw), y, bz - oz + d / 2 + 0.9); it.r = new THREE.Vector3(1, 0, 0); }
             ads.push(it);
             hang(flank ? 'x' : 'z', flank ? it.p.z - Z : it.p.x - X, y, sw, sh);
-            glow(it.p, sw, sh, c1, c2, mono ? 0.42 : 0.5);
+            glow(it.p, sw, sh, it.c1, it.c2, mono ? 0.42 : 0.5);
             if (perp - need < 70) this.passes.push({ z: bz, side, k: 0.6 + 0.4 * rnd(), kind: 'sign' });
           }
         }
