@@ -10,6 +10,7 @@ import { makeSky, makeGround, makeRain } from './fx.js';
 import { Post } from './post.js';
 import { Landmarks } from './landmarks.js';
 import { Hauler } from './hauler.js';
+import { Traffic, SIZES } from './traffic.js';
 import { Governor, LEVELS, pixelRatio } from './quality.js';
 import { Barges } from './barges.js';
 import { Skylands, warmDome } from './skyland.js';
@@ -131,10 +132,6 @@ const skylands = new Skylands(scene, track, SEED % 65536, city.bMat, Q.has('sky'
 landmarks.useBuildings(city.bMat);
 const hauler = new Hauler(scene, track, SEED, Q.has('hauler'));
 
-const BUMP_W = 4.3, BUMP_L = 8.6;
-let nextBump = 0, heroLine;
-const bumpStat = { worst: 0, hits: 0, touch: 0, maxRoll: 0 };
-const pack = { mode: 'free', t: 0, dur: Q.has('pack') ? 1 : 10 + rnd() * 10, side: 1 };
 const _sr = new THREE.Vector3(), _su = new THREE.Vector3();
 function gantrySign(group, F, gy, ox, oy, oz, P) {
   const c1 = P.neon[Math.floor(gy.seed * 4) % 4], c2 = P.neon[(Math.floor(gy.seed * 4) + 1) % 4];
@@ -184,9 +181,10 @@ const RIVALS = [0, 1, 2].reduce((all, i) => {
   const sh = new Ship(fromGarage([0, ...all.map((r) => r.ship.model)]));
   scene.add(sh.group);
   scene.add(sh.spray);
-  all.push({ ship: sh, ph: rnd() * 100, base: [90, -70, 220][i], amp: 120 + rnd() * 160, w: 0.03 + rnd() * 0.035, lane: (i - 1) * 5.5, off: [90, -70, 220][i], lat: (i - 1) * 5.5, v: 0 });
+  all.push({ ship: sh, ph: rnd() * 100, base: [90, -70, 220][i], amp: 120 + rnd() * 160, w: 0.03 + rnd() * 0.035, lane: (i - 1) * 5.5, off: [90, -70, 220][i], lat: (i - 1) * 5.5, v: 0, slip: 0, size: SIZES[sh.model] });
   return all;
 }, []);
+const traffic = new Traffic(rnd, hero, RIVALS, { mode: Q.get('pack') }); // ?pack=duel, convoy or train
 
 // ---------------------------------------------------------------- reflections
 const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
@@ -482,18 +480,8 @@ function updateFlight(dt) {
   track.frame(S, F);
   const cAhead = track.at(S + 45).curv;
   let line = padLane ?? clamp(cAhead * 620, -5.6, 5.6) + 1.6 * noise1(time * 0.17, 5);
-  // the hero drives too: it gives way to anyone alongside, just ahead, or closing from behind
-  for (const r of RIVALS) {
-    const near = r.off > -16 - Math.max(r.v, 0) * 0.8 && r.off < 18 + Math.max(-r.v, 0) * 1.2;
-    if (!near || Math.abs(line - r.lat) >= 5.6) continue;
-    let side = Math.abs(hero.lat - r.lat) > 0.6 ? Math.sign(hero.lat - r.lat) : r.lat > 0 ? -1 : 1;
-    if (Math.abs(r.lat + side * 5.6) > 7.3 && Math.abs(hero.lat - r.lat) < 3) side = -side;   // no room that side
-    line = clamp(r.lat + side * 5.6, -7.3, 7.3);
-  }
-  heroLine = damp(heroLine ?? line, line, 3, dt);
-  const acc = (heroLine - hero.lat) * 5.5 - hero.latV * 4.2;
-  hero.latV += acc * dt;
-  hero.lat += hero.latV * dt;
+  // everybody picks their line and pace together
+  traffic.step(dt, time, line, (off) => track.at(Math.max(S + off, 8)).curv);
 
   // hover: a soft spring, so crests float and compressions squat
   const dp = (track.at(S + 3).pitch - track.at(S - 3).pitch) / 6;
@@ -514,92 +502,22 @@ function updateFlight(dt) {
   shipUp.set(0, 1, 0).applyQuaternion(hero.group.quaternion);
   shipRight.set(1, 0, 0).applyQuaternion(hero.group.quaternion);
 
-  // the others. They run free, form up line astern, duel in each other's slipstream, or come through as a train.
-  pack.t += dt;
-  if (pack.t > pack.dur) {
-    pack.t = 0;
-    const r = rnd();
-    pack.mode = Q.get('pack') || (pack.mode !== 'free' ? 'free' : r < 0.36 ? 'duel' : r < 0.7 ? 'convoy' : 'train');
-    pack.dur = pack.mode === 'free' ? 12 + rnd() * 18 : pack.mode === 'train' ? 15 : 18 + rnd() * 12;
-    pack.side = rnd() < 0.5 ? -1 : 1;
-  }
-  const cyc = pack.t / 8, lead = Math.floor(cyc) % 2, ph = cyc - Math.floor(cyc);
+  // the others: the planner has driven them, this is how they look doing it
   wake = 0;
-  RIVALS.forEach((r, i) => {
+  for (const r of RIVALS) {
     const c = track.at(Math.max(S + r.off, 8)).curv;
-    const line = clamp(c * 400, -3, 3);
-    let tOff = r.base + r.amp * Math.sin(time * r.w + r.ph) + 40 * Math.sin(time * r.w * 2.7 + r.ph * 3);
-    let tLat = r.lane + 2.6 * noise1(time * 0.11 + i * 9, 21) + line;
-    let slip = 0;
-    if (pack.mode === 'convoy') { tOff = 24 + i * 14 + 4 * Math.sin(time * 0.31); tLat = line + 1.6 * noise1(time * 0.13, 33); }
-    else if (pack.mode === 'train') { tOff = -150 + pack.t * 30 - i * 15; tLat = clamp(hero.lat + pack.side * 6.5, -7.2, 7.2); }
-    else if (pack.mode === 'duel' && i < 2) {
-      const L = RIVALS[lead], isLead = i === lead;
-      if (isLead) { tOff = 31 + 6 * Math.sin(time * 0.2); tLat = line * 0.5 + pack.side * 3.2; }
-      else if (ph < 0.45) { tOff = L.off - 12.5; tLat = L.lat; slip = 1; r.out = 0; }               // tucked into the tow
-      else { if (!r.out) r.out = Math.abs(r.lat - L.lat) > 0.8 ? Math.sign(r.lat - L.lat) : -pack.side;   // go round on the side it is already on
-        const go = smooth(0.7, 0.93, ph); tOff = L.off + 18 * go - 12.5 * (1 - go); tLat = L.lat + r.out * 5.8 * smooth(0.45, 0.52, ph) * (1 - smooth(11, 15, r.off - L.off)); slip = 0.6; }   // pull out first, then go by, then tuck in ahead   // out and past
-    }
-    let v = clamp((tOff - r.off) * 0.7, -30, 36);
-    if (r.off > -26 && r.off < -4 && Math.abs(v) < 16) v = v < -1 ? -16 : 16;   // never loiter where the chase camera sits
-    r.v = damp(r.v, v, 1.5, dt);
-    r.off += r.v * dt;
-    // room for everyone: never through the hero, never through each other
-    if (Math.abs(r.off) < 16 && Math.abs(tLat - hero.lat) < 5.2) tLat = hero.lat + (r.lat > hero.lat ? 5.2 : -5.2);
-    for (let j = 0; j < RIVALS.length; j++) { if (j === i) continue; const o = RIVALS[j]; if (Math.abs(o.off - r.off) < 10.2 && Math.abs(tLat - o.lat) < 5.2) tLat = o.lat + ((Math.abs(r.lat - o.lat) > 0.4 ? r.lat > o.lat : i > j) ? 5.2 : -5.2); }
-    tLat = clamp(tLat, -7.5, 7.5);
-    // steer like the hero does: a damped spring toward a line that itself moves smoothly
-    r.tl = r.tl === undefined ? tLat : damp(r.tl, tLat, 1.6, dt);
-    let acc = (r.tl - r.lat) * 4.2 - (r.lv || 0) * 4.0;
-    const gap = r.lat - hero.lat;
-    if (Math.abs(r.off) < 11 && Math.abs(gap) < 4.6) acc += (gap >= 0 ? 1 : -1) * (4.6 - Math.abs(gap)) * 14;   // firm shove off the hero, still no snap
-    r.lv = (r.lv || 0) + acc * dt;
-    r.lat = clamp(r.lat + r.lv * dt, -7.6, 7.6);
-    const latV = r.lv;
-    r.rl = damp(r.rl || 0, clamp(c * 46, -0.5, 0.5) + clamp(latV * 0.045, -0.3, 0.3), 4, dt);
-    r.yw = damp(r.yw || 0, clamp(-latV * 0.02, -0.2, 0.2), 4, dt);
-    const rs = Math.max(S + r.off, 8);
-    placeShip(r.ship, rs, r.lat, 1.5 + 0.08 * Math.sin(time * 2.3 + i), r.rl, 0, r.yw);
-    r.ship.setBoost(clamp(0.4 + r.v / 50 + 0.35 * slip, 0.15, 1));
+    r.rl = damp(r.rl || 0, clamp(c * 46, -0.5, 0.5) + clamp(r.lv * 0.06, -0.32, 0.32), 4, dt);
+    r.yw = damp(r.yw || 0, clamp(-r.lv * 0.026, -0.2, 0.2), 4, dt);
+    placeShip(r.ship, Math.max(S + r.off, 8), r.lat, 1.5 + 0.08 * Math.sin(time * 2.3 + r.ph), r.rl, 0, r.yw);
+    r.ship.setBoost(clamp(0.4 + r.v / 50 + 0.35 * r.slip, 0.15, 1));
     r.ship.group.visible = Math.abs(r.off) < 900;
     // out of sight, somebody else takes the slot
     const away = r.off < -170 || r.off > 330;
-    if (away && !r.away && shot.mode !== 'flyby') { r.away = true; r.ship.become(fromGarage(RIVALS.map((o) => o.ship.model))); }
+    if (away && !r.away && shot.mode !== 'flyby') { r.away = true; r.ship.become(fromGarage(RIVALS.map((o) => o.ship.model))); r.size = SIZES[r.ship.model]; }
     else if (Math.abs(r.off) < 100) r.away = false;
     // sitting in someone's spray
     if (r.off > 3 && r.off < 46 && Math.abs(r.lat - hero.lat) < 3) wake = Math.max(wake, (1 - r.off / 46) * (1 - Math.abs(r.lat - hero.lat) / 3));
-  });
-  // a tight field round every hull: if two do meet they bump and part, they never pass through each other
-  const cars = [{ h: true }, ...RIVALS];
-  for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) {
-    const A = cars[a], B = cars[b];
-    const offA = A.h ? 0 : A.off, latA = A.h ? hero.lat : A.lat, offB = B.off, latB = B.lat;
-    const dl = latB - latA, ds = offB - offA;
-    const penL = BUMP_W - Math.abs(dl), penS = BUMP_L - Math.abs(ds);
-    if (penL <= 0 || penS <= 0) continue;
-    if (penL / BUMP_W < penS / BUMP_L) {
-      // side by side: shove apart, trade sideways speed, lean away
-      const dir = dl >= 0 ? 1 : -1, wA = A.h ? 0.3 : 0.5;
-      const vA = A.h ? hero.latV : A.lv || 0, vB = B.lv || 0, rel = (vB - vA) * dir;
-      const j = rel < 0 ? -rel * 0.7 : 0, kick = Math.min(j * 0.02, 0.1);
-      bumpStat.touch++; { const k = `${a}-${b}`; (bumpStat.pairs ||= {})[k] = (bumpStat.pairs[k] || 0) + 1; bumpStat.last = { ph: +ph.toFixed(2), ds: +ds.toFixed(1), dl: +dl.toFixed(2), mode: pack.mode }; }
-      if (A.h) { hero.lat -= dir * penL * wA; hero.latV -= dir * j * wA; } else { A.lat -= dir * penL * wA; A.lv = vA - dir * j * wA; A.rl = clamp(A.rl - dir * kick, -0.6, 0.6); }
-      B.lat += dir * penL * (1 - wA); B.lv = vB + dir * j * (1 - wA); B.rl = clamp((B.rl || 0) + dir * kick, -0.6, 0.6);
-      if (j > 1.5 && Math.abs(ds) < 60 && time > nextBump) { nextBump = time + 0.6; bumpStat.hits++; audio.pass('wall', dir, clamp(j / 8, 0.3, 0.9)); }
-    } else {
-      // nose to tail: the one behind is held off the one ahead
-      const dir = ds >= 0 ? 1 : -1;
-      if (A.h) { B.off += dir * penS; B.v = dir > 0 ? Math.max(B.v, 0) : Math.min(B.v, 0); }
-      else { A.off -= dir * penS * 0.5; B.off += dir * penS * 0.5; const m = (A.v + B.v) / 2; A.v = m; B.v = m; }
-    }
   }
-  for (let a = 0; a < cars.length; a++) for (let b = a + 1; b < cars.length; b++) {   // what is left after resolving, for the record
-    const A = cars[a], B = cars[b];
-    const pl = BUMP_W - Math.abs(B.lat - (A.h ? hero.lat : A.lat)), ps = BUMP_L - Math.abs(B.off - (A.h ? 0 : A.off));
-    if (pl > 0 && ps > 0) bumpStat.worst = Math.max(bumpStat.worst, Math.min(pl, ps));
-  }
-  for (const r of RIVALS) placeShip(r.ship, Math.max(S + r.off, 8), r.lat, 1.5 + 0.08 * Math.sin(time * 2.3 + r.ph), r.rl, 0, r.yw);
-  for (const r of RIVALS) bumpStat.maxRoll = Math.max(bumpStat.maxRoll, Math.abs(r.rl));
   wake *= G.uRain.value;
 
   tunnelAmt = damp(tunnelAmt, F.tun, 3, dt);
@@ -776,9 +694,9 @@ renderer.compile(warm, camera, scene);
 renderer.compile(scene, camera);
 renderer.setRenderTarget(null);
 window.__audio = audio;
-window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, warm, G };
+window.__dbg = { traffic, RIVALS, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, warm, G };
 window.__cam = camera;
 window.__shot = shot;
 window.__lm = () => ({ all: track.landmarks.map((l) => [Math.round(l.s), l.type, !!l.done, !!l.tun]), live: landmarks.live.map((l) => [Math.round(l.s), l.g.children.length]) });
-window.__state = () => ({ S, speed, mode: shot.mode, frameMs, q: governor.level, pr: renderer.getPixelRatio(), seed: SEED, camY: camera.position.y, clear: clearAmt, rain: W.rain, dens: track.densityAt(S), pack: pack.mode, slot: F.slot });
+window.__state = () => ({ S, speed, mode: shot.mode, frameMs, q: governor.level, pr: renderer.getPixelRatio(), seed: SEED, camY: camera.position.y, clear: clearAmt, rain: W.rain, dens: track.densityAt(S), pack: traffic.mode, slot: F.slot });
 requestAnimationFrame(frame);
