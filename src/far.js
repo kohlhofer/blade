@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { G, COMMON, CLOUD_TOP } from './glsl.js';
+import { G, COMMON, CLOUD_TOP, REACH, farTwin } from './glsl.js';
 import { hashI, mulberry } from './util.js';
 
 // The far scale: structures the size of districts standing out in the haze, the traffic that
@@ -75,7 +75,7 @@ void main(){
   float a = smoothstep(.5, .0, length(gl_PointCoord - .5));
   float d = length(vView);
   vec3 wd = worldDir(vView);
-  gl_FragColor = vec4(vCol * a * a * 2.6 * (1. - fogAmtK(d, cameraPosition.y + wd.y * d, .4)), 1.);
+  gl_FragColor = vec4(vCol * a * a * 2.6 * (1. - fogAmtK(d, cameraPosition.y + wd.y * d, .4)) * (1. - unborn(vView)), 1.);
 }`;
 
 export class Megas {
@@ -84,8 +84,8 @@ export class Megas {
     this.scene = scene; this.track = track; this.seed = seed;
     this.live = new Map();
     this.box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-    this.mat = new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: mVert, fragmentShader: mFrag });
-    this.tMat = new THREE.ShaderMaterial({ uniforms: { ...G, uPx: pxU }, vertexShader: tVert, fragmentShader: tFrag, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+    this.mat = new THREE.ShaderMaterial({ uniforms: { ...G, uReach: REACH.mega }, vertexShader: mVert, fragmentShader: mFrag });
+    this.tMat = new THREE.ShaderMaterial({ uniforms: { ...G, uPx: pxU, uReach: REACH.mega }, vertexShader: tVert, fragmentShader: tFrag, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
   }
 
   build(k, side) {
@@ -162,7 +162,7 @@ export class Megas {
     const g = new THREE.Group();
     g.position.set(cx, 0, cz);
     g.add(im);
-    const banks = cloudBanks(B);
+    const banks = cloudBanks(B, 0, REACH.mega);
     if (banks) g.add(banks);
 
     // traffic: lanes of lights running in from over the road, at several heights
@@ -195,7 +195,7 @@ export class Megas {
   }
 
   update(S) {
-    const k0 = Math.floor((S - 2600) / CELL), k1 = Math.floor((S + 4400) / CELL);
+    const k0 = Math.floor((S - 2600) / CELL), k1 = Math.floor((S + 4400) / CELL) + 1;   // a cell early: they are vast, and seen from far off
     for (let k = Math.max(k0, 0); k <= k1; k++) for (const side of [-1, 1]) {
       const id = k * 2 + (side > 0 ? 1 : 0);
       if (!this.live.has(id)) this.live.set(id, this.build(k, side));
@@ -229,7 +229,7 @@ const bankMat = new THREE.ShaderMaterial({
       vec4 mv = viewMatrix * w;
       float d = length(mv.xyz);
       vIn = exp(-length(w.xz - t.xz) / aC.z);
-      vA = uClear * smoothstep(sea - 10., sea + 60., t.y) * smoothstep(60., 320., d) * smoothstep(5200., 3600., d);
+      vA = (1. - unborn(mv.xyz)) * uClear * smoothstep(sea - 10., sea + 60., t.y) * smoothstep(60., 320., d) * smoothstep(5200., 3600., d);
       // each puff is wholly before or behind its tower, never through it; one drifting past the side fades across
       vec2 away = normalize(t.xz - cameraPosition.xz), off = w.xz - t.xz;
       float f = -dot(away, off) / max(length(off), 1.);
@@ -263,7 +263,7 @@ const bankMat = new THREE.ShaderMaterial({
     }`,
 });
 // parts are boxes standing at x, y, z in a group whose origin is at height oy; null when none reaches the deck
-export function cloudBanks(parts, oy = 0) {
+export function cloudBanks(parts, oy = 0, reach = null) {
   const T = [];
   for (const p of [...parts].sort((a, b) => b.w - a.w)) {
     const top = p.y + p.h;
@@ -284,7 +284,7 @@ export function cloudBanks(parts, oy = 0) {
   g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
   g.setAttribute('aC', new THREE.InstancedBufferAttribute(new Float32Array(c), 4)); g.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(s), 4));
   g.instanceCount = c.length / 4;
-  const m = new THREE.Mesh(g, bankMat);
+  const m = new THREE.Mesh(g, reach ? farTwin(bankMat, reach) : bankMat);
   m.frustumCulled = false; m.renderOrder = -1;
   return m;
 }

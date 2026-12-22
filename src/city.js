@@ -170,7 +170,7 @@ void main(){
   float dist = length(vView);
   vec3 wd = worldDir(vView);
   float f = fogAmt(dist, cameraPosition.y + wd.y * dist) * .7;
-  gl_FragColor = vec4(c * (1. - f), 1.);
+  gl_FragColor = vec4(c * (1. - f) * (1. - unborn(vView)), 1.);
 }`;
 
 // the crossing traffic, close enough to have a shape

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { G, COMMON } from './glsl.js';
+import { G, COMMON, REACH, farTwin } from './glsl.js';
 import { Mass, buildMass, roofKit, STYLE } from './massing.js';
 import { instanceParts } from './city.js';
 import { cloudBanks } from './far.js';
@@ -171,7 +171,7 @@ export function buildIsland(rnd, R, H, room = () => Infinity, theme = 0) {
 // ---- geodesic glass
 let domeGeo = null;
 const domeMat = new THREE.ShaderMaterial({
-  uniforms: { ...G }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  uniforms: { ...G, uReach: REACH.island }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
   vertexShader: /* glsl */ `
     attribute vec3 aB; attribute float aPane; varying vec3 vB; varying float vPane; varying vec3 vN; varying vec3 vView; varying float vY; varying float vR;
@@ -204,6 +204,7 @@ const domeMat = new THREE.ShaderMaterial({
       gl_FragColor = vec4(f * a, a);
     }`,
 });
+export const warmDome = () => new THREE.InstancedMesh(new THREE.PlaneGeometry(), domeMat, 1);
 export function geodesic() {
   if (domeGeo) return domeGeo;
   const g = new THREE.IcosahedronGeometry(1, 4), n = g.attributes.position.count, b = new Float32Array(n * 3), p = new Float32Array(n);
@@ -225,7 +226,7 @@ export function overAt(track, s) { const c = track.climbSpan(s); return (Math.fl
 export class Skylands {
   constructor(scene, track, seed, mat, force) {
     this.force = force; // ?sky=0..3
-    this.scene = scene; this.track = track; this.seed = seed; this.mat = mat;
+    this.scene = scene; this.track = track; this.seed = seed; this.mat = farTwin(mat);
     this.live = new Map();
   }
   // plan distance from a point to the road, and the road's height there
@@ -253,14 +254,14 @@ export class Skylands {
     g.position.set(x, y, z);
     for (const im of instanceParts(parts, this.mat)) g.add(im);
     // towers long enough to dip into the deck draw it up around them too
-    const banks = cloudBanks(hanging.map((t) => ({ x: t.x, z: t.z, y: t.tip, h: -t.tip, w: t.r * 1.33, d: t.r * 1.33 })), y);
+    const banks = cloudBanks(hanging.map((t) => ({ x: t.x, z: t.z, y: t.tip, h: -t.tip, w: t.r * 1.33, d: t.r * 1.33 })), y, REACH.island);
     if (banks) g.add(banks);
     if (domes.length) g.add(buildDomes(domes));
-    if (fires.length) g.add(buildFires(fires));
+    if (fires.length) g.add(buildFires(fires, REACH.island));
     const halo = fires.map((f) => ({ p: new THREE.Vector3(f.x, f.y + f.size * 0.2, f.z), w: f.size * 0.9, h: f.size * 0.9, col: [0.5, 0.17, 0.04] }));
     const rim = R * (theme === 1 ? 1.22 : theme === 2 ? 1.36 : 1.05), eng = theme === 3 ? 4 : 6, ey = theme === 1 ? -55 : -18;
     for (let i = 0; i < eng; i++) { const a = ((i + 0.5) / eng) * Math.PI * 2; halo.push({ p: new THREE.Vector3(Math.cos(a) * rim, ey, Math.sin(a) * rim), w: 20, h: 20, col: [0.15, 0.4, 0.7] }); }
-    g.add(buildHalos(halo));
+    g.add(buildHalos(halo, REACH.island));
     this.scene.add(g);
     return g;
   }

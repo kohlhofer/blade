@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { G, COMMON } from './glsl.js';
+import { G, COMMON, farTwin } from './glsl.js';
 import { mulberry, pick } from './util.js';
 
 // Invented brands and fragments. Some of them remember things you people wouldn't believe.
@@ -329,16 +329,16 @@ void main(){
   float wy = cameraPosition.y + (transpose(mat3(viewMatrix)) * vView).y;
   float tau = fogTau(d, wy);
   float scatter = (1. - exp(-tau * 2.6)) * exp(-tau * .8) * (.55 + .45 * uRain);
-  gl_FragColor = vec4(vCol * a * scatter * .5 * smoothstep(6., 30., d), 1.);
+  gl_FragColor = vec4(vCol * a * scatter * .5 * smoothstep(6., 30., d) * (1. - unborn(vView)), 1.);
 }`;
 let haloMat = null;
 // items: {p:Vector3 (local centre), w, h, col:[r,g,b]}
-export function buildHalos(items) {
+export function buildHalos(items, reach) {
   haloMat ??= new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: haloVert, fragmentShader: haloFrag, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
   const n = items.length;
   const geo = PLANE.clone();
   const col = new Float32Array(n * 3), size = new Float32Array(n * 2);
-  const mesh = new THREE.InstancedMesh(geo, haloMat, n);
+  const mesh = new THREE.InstancedMesh(geo, reach ? farTwin(haloMat, reach) : haloMat, n);
   items.forEach((it, i) => {
     _m.makeTranslation(it.p.x, it.p.y, it.p.z);
     mesh.setMatrixAt(i, _m);

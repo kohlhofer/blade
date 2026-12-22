@@ -110,7 +110,8 @@ export class Hauler {
     const ADD = { blending: THREE.AdditiveBlending, depthWrite: false, transparent: true };
     this.u = { uCol: { value: new THREE.Color() }, uGain: { value: 0 }, uSize: { value: new THREE.Vector2(190, 190) } };
     this.group = new THREE.Group();
-    this.hull = new THREE.Mesh(hullGeo(), new THREE.ShaderMaterial({ uniforms: { ...G, uCol: this.u.uCol }, vertexShader: hullVert, fragmentShader: hullFrag }));
+    this.reach = { value: new THREE.Vector2() };
+    this.hull = new THREE.Mesh(hullGeo(), new THREE.ShaderMaterial({ uniforms: { ...G, uCol: this.u.uCol, uReach: this.reach }, vertexShader: hullVert, fragmentShader: hullFrag }));
     this.flare = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ uniforms: { ...G, ...this.u }, vertexShader: bbVert, fragmentShader: flareFrag, ...ADD }));
     this.flare.position.set(0, -2, -39);
     const cg = new THREE.CylinderGeometry(4, 150, 520, 20, 1, true).translate(0, -260, 0);
@@ -167,6 +168,8 @@ export class Hauler {
     g.quaternion.setFromRotationMatrix(this.m);
     // the cone points along the nose and down a little
     this.cone.rotation.set(Math.PI / 2 - 0.12, 0, 0);
+    // it sets out in plain sight, so the murk gives it up over a few seconds
+    this.reach.value.set(200 + this.t * 330, 420 + this.t * 420);
     const fade = Math.min(1, this.t / 2.5) * Math.min(1, (rel + 420) / 150) * (1 - tunnel);
     const flick = 0.93 + 0.07 * Math.sin(this.t * 47) * Math.sin(this.t * 13.1);
     this.u.uCol.value.copy(this.col);

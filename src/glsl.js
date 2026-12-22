@@ -15,12 +15,29 @@ export const G = {
   uLampMap: { value: null },
   uClear: { value: 0 },
   uAboveK: { value: 1 },
+  uReach: { value: new THREE.Vector2(950, 1400) },
   uRain: { value: 1 },
   uCityGlow: { value: new THREE.Color(0, 0, 0) },
   uSpillPos: { value: [0, 1, 2, 3].map(() => new THREE.Vector3()) },
   uSpillCol: { value: [0, 1, 2, 3].map(() => new THREE.Color(0, 0, 0)) },
 };
 export const CLOUD_TOP = 700;
+// Everything is built some way ahead, and in clear air that is near enough to see it happen. So each thing
+// comes out of the distance over the last stretch of its own range: uReach is where it is whole, and where
+// it is not there yet. It must be built before it gets that near. The road and the streets share G.uReach.
+export const REACH = { island: { value: new THREE.Vector2(2000, 2800) }, mega: { value: new THREE.Vector2(2700, 3800) } };
+// the same material for something seen from further off
+export function farTwin(m, reach = REACH.island) {
+  const twins = (m.userData.twins ??= new Map());
+  if (!twins.has(reach)) {
+    const u = m.uniforms; m.uniforms = {}; m.userData = {};
+    const t = m.clone();
+    m.uniforms = u; m.userData = { twins };
+    t.uniforms = { ...u, uReach: reach };
+    twins.set(reach, t);
+  }
+  return twins.get(reach);
+}
 {
   const d = new Float32Array(512 * 4).fill(1e6);
   const tx = new THREE.DataTexture(d, 512, 1, THREE.RGBAFormat, THREE.FloatType);
@@ -38,6 +55,7 @@ uniform vec3 uFlashDir;
 uniform vec3 uLampPos;
 uniform vec3 uLampCol;
 uniform sampler2D uLampMap;
+uniform vec2 uReach;
 uniform float uClear; uniform float uAboveK; uniform float uRain;
 uniform vec3 uSpillPos[4]; uniform vec3 uSpillCol[4];
 uniform vec3 uCityGlow;
@@ -162,6 +180,18 @@ vec3 seaShade(vec2 wp, float h, vec3 nn, vec3 V, float dist){
   return mix(col, skyBase(V), fogAmt(dist, 700. + h));
 }
 vec3 seaSlope(vec2 p, float h){ return vec3(h - seaH(p + vec2(40., 0.)), 22., h - seaH(p + vec2(0., 40.))); }
+// 0 for what is here, 1 for what has yet to come out of the distance
+float unborn(vec3 viewPos){ return smoothstep(uReach.x, uReach.y, length(viewPos)); }
+// what stands behind it: the sky, or the cloud tops where the sight line comes down on them
+vec3 beyond(vec3 wd){
+  vec3 c = skyBase(wd);
+  if (uClear > .01 && cameraPosition.y > 640. && wd.y < -.004) {
+    vec2 p = cameraPosition.xz + wd.xz * ((601. - cameraPosition.y) / wd.y);
+    float h = seaH(p), t = (700. + h - cameraPosition.y) / wd.y;
+    if (t > 0.) { p = cameraPosition.xz + wd.xz * t; c = mix(c, seaShade(p, h, seaSlope(p, h), wd, t), uClear); }
+  }
+  return c;
+}
 vec3 applyFogK(vec3 col, vec3 viewPos, float amount, float k){
   float dist = length(viewPos);
   vec3 wd = transpose(mat3(viewMatrix)) * (viewPos / dist);
@@ -182,6 +212,8 @@ vec3 applyFogK(vec3 col, vec3 viewPos, float amount, float k){
       if (m > .002) col = mix(col, seaShade(wxz, sh, seaSlope(wxz, sh), wd, dist), m);
     }
   }
+  float far = unborn(viewPos);
+  if (far > 0.) col = mix(col, beyond(wd), far);
   return col;
 }
 vec3 applyFog(vec3 col, vec3 viewPos, float amount){ return applyFogK(col, viewPos, amount, 1.); }

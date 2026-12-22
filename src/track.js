@@ -499,7 +499,7 @@ void main(){
   col += vCol * .25 * F;
   float d = length(vView);
   float wy = cameraPosition.y + V.y * d;
-  gl_FragColor = vec4(col * (1. - fogAmt(d, wy)), 1.);
+  gl_FragColor = vec4(col * (1. - fogAmt(d, wy)) * (1. - unborn(vView)), 1.);
 }`;
 // thrusters under the sky bridge
 const jetVert = /* glsl */ `

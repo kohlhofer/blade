@@ -3,7 +3,7 @@ import { G, CLOUD_TOP } from './glsl.js';
 import { Megas, makeCloudSea } from './far.js';
 import { clamp, lerp, smooth, damp, hashI, noise1, mulberry } from './util.js';
 import { Track, newFrame, buildTrackChunk, makeTrackMaterials, disposeGroup, CHUNK } from './track.js';
-import { City } from './city.js';
+import { City, CITY_CHUNK } from './city.js';
 import { initSigns, buildSigns, tileRect, H_TILES } from './signs.js';
 import { Ship } from './ship.js';
 import { makeSky, makeGround, makeRain } from './fx.js';
@@ -12,7 +12,7 @@ import { Landmarks } from './landmarks.js';
 import { Hauler } from './hauler.js';
 import { Governor, LEVELS, pixelRatio } from './quality.js';
 import { Barges } from './barges.js';
-import { Skylands } from './skyland.js';
+import { Skylands, warmDome } from './skyland.js';
 import { createAudio } from './audio.js';
 
 const errBox = document.getElementById('err');
@@ -689,6 +689,9 @@ let last = performance.now(), frameMs = 16;
 const RAIN_ALL = rain.geometry.attributes.position.count;
 function applyQuality() {
   resize();
+  // nothing in the streets may be nearer than this when it is built
+  const far = Math.min(LEVELS[governor.level].ahead - CITY_CHUNK - 100, 1400);
+  G.uReach.value.set(far * 0.68, far);
   rain.geometry.setDrawRange(0, Math.floor((RAIN_ALL * LEVELS[governor.level].rain) / 2) * 2);
 }
 applyQuality();
@@ -764,8 +767,16 @@ function frame(now) {
   // keep it fluid: shed detail before shedding frames
   if (!Q.has('q') && document.visibilityState === 'visible' && governor.tick(raw)) { applyQuality(); store.set('tears.quality', governor.level); }
 }
+// compile everything that will turn up later now, so that nothing stalls the flight when it does. The scene
+// kept in `warm` is never drawn; holding it holds the programs.
+const warm = new THREE.Group();
+warm.add(...landmarks.warm(), ...barges.warm(), warmDome());
+renderer.setRenderTarget(post.rt);
+renderer.compile(warm, camera, scene);
+renderer.compile(scene, camera);
+renderer.setRenderTarget(null);
 window.__audio = audio;
-window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, G };
+window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, warm, G };
 window.__cam = camera;
 window.__shot = shot;
 window.__lm = () => ({ all: track.landmarks.map((l) => [Math.round(l.s), l.type, !!l.done, !!l.tun]), live: landmarks.live.map((l) => [Math.round(l.s), l.g.children.length]) });

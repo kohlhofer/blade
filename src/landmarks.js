@@ -35,7 +35,7 @@ vec2 glitchUv(vec2 uv, float seed){
   uv.x += (hash11(floor(uv.y * 120.) + tt) - .5) * .005;
   return uv;
 }
-float veil(vec3 viewPos){ float d = length(viewPos); return exp(-pow(d * uFogDensity * .62, 1.25)) * smoothstep(3., 40., d); }
+float veil(vec3 viewPos){ float d = length(viewPos); return exp(-pow(d * uFogDensity * .62, 1.25)) * smoothstep(3., 40., d) * (1. - unborn(viewPos)); }
 `;
 
 // ---- koi ------------------------------------------------------------------------------------
@@ -380,6 +380,15 @@ export class Landmarks {
     return new THREE.ShaderMaterial({ uniforms: { ...G, ...uniforms }, vertexShader: vs, fragmentShader: fs, ...ADD });
   }
 
+  // one of every shader a set piece can bring, to be compiled before setting off and kept
+  warm() {
+    const pairs = [[koiVert, koiFrag], [ringVert, ringFrag], [ringVert, eyeFrag], [ringVert, plateFrag], [wireVert, wireFrag], [creatureVert, creatureFrag(COMMON, HOLO)], [logoVert, logoFrag], [volVert, volFrag], [beamVert, beamFrag], [bbVert, hazeFrag]];
+    const mats = pairs.map(([v, f]) => this.mat(v, f, {}));
+    const front = this.mat(volVert, volFrag, {}); front.side = THREE.FrontSide;
+    const back = this.mat(volVert, volFrag, {}); back.side = THREE.BackSide;
+    const depth = new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: creatureVert, fragmentShader: creatureDepthFrag, side: THREE.DoubleSide, transparent: true, colorWrite: false });
+    return [...mats, front, back, depth, this.pillarMat, fireMat].map((m) => new THREE.Mesh(this.plane, m));
+  }
   spawn(lm) {
     const { F, rnd } = this;
     this.track.frame(lm.s, F);
@@ -632,7 +641,7 @@ export class Landmarks {
 
   update(S, time, dt, camera) {
     for (const lm of this.track.landmarks) {
-      if (!lm.done && lm.s < S + 1500) {
+      if (!lm.done && lm.s < S + 1750) {
         lm.done = true;
         if (!lm.tun && !this.track.inTunnel(lm.s - 120, lm.s + 160)) this.spawn(lm);
       }

@@ -10,6 +10,9 @@ import { BARGES, ENGINES, bargeGeometry, engineGeometry, engineLean, sail } from
 import { cloudBanks } from '../src/far.js';
 import { buildIsland, THEMES } from '../src/skyland.js';
 import { flareStack } from '../src/stacks.js';
+import { G, REACH, farTwin } from '../src/glsl.js';
+import { CITY_CHUNK } from '../src/city.js';
+import { LEVELS } from '../src/quality.js';
 
 const finite = (g) => { for (const k of Object.keys(g.attributes)) for (const v of g.attributes[k].array) if (!Number.isFinite(v)) return false; return true; };
 const bounds = (g) => { g.computeBoundingBox(); return g.boundingBox; };
@@ -154,4 +157,14 @@ test('a crossing barge clears the road, keeps to its canal and never swings fast
       last = o.yaw;
     }
   }
+});
+
+test('what is seen from further off fades in further off, and shares everything else', () => {
+  const m = new THREE.ShaderMaterial({ uniforms: { ...G }, transparent: true }), t = farTwin(m);
+  assert.equal(farTwin(m), t, 'made once');
+  assert.equal(t.uniforms.uTime, G.uTime);
+  assert.equal(t.uniforms.uReach, REACH.island);
+  assert.equal(m.uniforms.uReach, G.uReach);
+  assert.ok(t.transparent);
+  for (const l of LEVELS) assert.ok(l.ahead - CITY_CHUNK - 100 > 900, 'even the leanest level leaves room for the fade');
 });

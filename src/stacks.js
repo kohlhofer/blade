@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { G, COMMON } from './glsl.js';
+import { G, COMMON, farTwin } from './glsl.js';
 
 // Flare stacks: a braced flue with galleries and a burner crown, a flame that never goes out, and the smoke it
 // drags downwind. Built from the same parts as everything else (massing.js), so streets and islands share them.
@@ -81,7 +81,7 @@ void main(){
   vec3 smoke = vec3(.016, .014, .014) + skyBase(vec3(V.x, .25, V.z)) * (.25 + .4 * s2);
   smoke += vec3(1., .3, .06) * exp(-max(y - tall * .5, 0.) * 4.2) * (.12 + .5 * smoothstep(.35, .7, s2)) * (.8 + .6 * surge);
   smoke = applyFog(smoke, vView, 1.);
-  float far = exp(-length(vView) * uFogDensity * uAboveK * .4);
+  float far = exp(-length(vView) * uFogDensity * uAboveK * .4) * (1. - unborn(vView));
   a *= far;
   gl_FragColor = vec4(fire * far + smoke * a * (1. - clamp(body, 0., 1.)), a * (1. - clamp(heat, 0., 1.) * .5));
 }`;
@@ -90,13 +90,13 @@ export const fireMat = new THREE.ShaderMaterial({
   blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
 });
 // fires: [{x, y, z, size, seed}], size being roughly how far the smoke reaches
-export function buildFires(fires) {
+export function buildFires(fires, reach) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
   g.setAttribute('aFire', new THREE.InstancedBufferAttribute(new Float32Array(fires.flatMap((f) => [f.x, f.y, f.z, f.size])), 4));
   g.setAttribute('aSeed', new THREE.InstancedBufferAttribute(new Float32Array(fires.map((f) => f.seed)), 1));
   g.instanceCount = fires.length;
-  const m = new THREE.Mesh(g, fireMat);
+  const m = new THREE.Mesh(g, reach ? farTwin(fireMat, reach) : fireMat);
   m.frustumCulled = false; m.renderOrder = 1;
   return m;
 }

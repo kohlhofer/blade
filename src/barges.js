@@ -270,7 +270,7 @@ void main(){
   float lick = .6 + .6 * vnoise(vec2(vU.y * 12., t * 5. - uTime * 7.) + vK * 30.);
   vec3 c = mix(vec3(.75, .92, 1.), vec3(.1, .32, 1.), smoothstep(0., .35, t));
   c *= body * pow(1. - t, 1.8) * shock * lick * (.85 + .15 * sin(uTime * 23. + vK * 50.));
-  gl_FragColor = vec4(c * 1.5 * exp(-length(vView) * uFogDensity * uAboveK * .6), 1.);
+  gl_FragColor = vec4(c * 1.5 * exp(-length(vView) * uFogDensity * uAboveK * .6) * (1. - unborn(vView)), 1.);
 }`;
 const jetMat = new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: jetVert, fragmentShader: jetFrag, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
 const CLOTHS = [[0.75, 0.05, 0.03], [0.7, 0.28, 0.04], [0.08, 0.3, 0.36], [0.55, 0.06, 0.24]], TILES = [[0.05, 0.16, 0.12], [0.22, 0.05, 0.03], [0.08, 0.09, 0.16]];
@@ -345,11 +345,17 @@ export class Barges {
     this.live = new Map();
     this.lights = [];
   }
+  // what a barge is drawn with, to be compiled before setting off and kept
+  warm() {
+    const g = new THREE.PlaneGeometry(), m = new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: vert, fragmentShader: frag, side: THREE.DoubleSide });
+    BARGES.forEach((_, i) => bargeGeometry(i)); engineGeometry(0); engineGeometry(1);
+    return [new THREE.Mesh(g, m), new THREE.InstancedMesh(g, m, 1), new THREE.InstancedMesh(g, jetMat, 1)];
+  }
   update(S, time) {
     const { track, F, p, d, o, scene } = this;
     this.lights.length = 0;
     for (const m of track.berths) {
-      if (m.s > S + 1500 || m.s < S - 300 || this.live.has(m)) continue;
+      if (m.s > S + 1650 || m.s < S - 300 || this.live.has(m)) continue;
       const r = mulberry(m.seed * 4294967296), b = new Barge(Math.floor(r() * BARGES.length), r, this.paletteAt(m.s));
       track.frame(m.s, F);
       b.at = F.pos.clone(); b.along = V(Math.cos(m.yaw) * m.side, 0, Math.sin(m.yaw) * m.side); b.fwd = V(Math.sin(m.yaw), 0, -Math.cos(m.yaw));
