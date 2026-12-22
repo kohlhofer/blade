@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Track, newFrame, DS } from '../src/track.js';
+import * as THREE from 'three';
+import { Track, newFrame, DS, CHUNK, buildTrackChunk } from '../src/track.js';
 
 test('centreline always advances toward -Z and stays finite', () => {
   for (const seed of [1, 7, 4242, 99999]) {
@@ -57,4 +58,35 @@ test('open deck, structures and pads keep clear of tunnels and of each other', (
     for (const p of t.pads) assert.ok(!inOpen(p.s, p.s + p.len), 'no boost pad over the gap');
     for (let i = 0; i < 40000; i += 7) { const s = t.get(i); assert.ok(s.slot >= 0 && s.slot <= 3.6 + 1e-9 && !(s.slot > 0 && s.tun)); }
   }
+});
+
+test('nothing under the road comes up through it, however far it leans', () => {
+  const white = new THREE.Color(1, 1, 1), pal = new Proxy({ neon: [white, white, white, white] }, { get: (o, k) => o[k] ?? white });
+  const mats = new Proxy({}, { get: () => new THREE.MeshBasicMaterial() }), F = newFrame(), m = new THREE.Matrix4(), v = new THREE.Vector3(), d = new THREE.Vector3();
+  let steep = 0;
+  for (const seed of [9, 21, 77]) {
+    const t = new Track(seed);
+    for (let c = 0; c < 160; c++) {
+      t.frame(c * CHUNK + 6, F);   // where the pier or the lifter stands
+      if (Math.abs(F.roll) < 0.3) continue;
+      steep++;
+      const g = buildTrackChunk(t, c, mats, () => pal, () => {}), E = newFrame();
+      g.traverse((o) => {
+        if (!o.isInstancedMesh || o.geometry.type !== 'BoxGeometry') return;
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, m);
+          for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) for (const k of [-0.5, 0, 0.5]) {
+            d.copy(v.set(a / 8, b / 8, k).applyMatrix4(m).add(g.position)).sub(F.pos);
+            const z = d.dot(F.fwd);
+            if (Math.abs(z) > 5) continue;
+            t.frame(c * CHUNK + 6 + z, E);
+            d.copy(v).sub(E.pos);
+            const x = d.dot(E.right), y = d.dot(E.up);
+            assert.ok(!(Math.abs(x) < 9.9 && y > 0.02 && y < 4), `seed ${seed}, chunk ${c}: a part stands ${y.toFixed(2)} m out of the road at x ${x.toFixed(1)}, lean ${F.roll.toFixed(2)}`);
+          }
+        }
+      });
+    }
+  }
+  assert.ok(steep > 10, `enough steep bends looked at, got ${steep}`);
 });

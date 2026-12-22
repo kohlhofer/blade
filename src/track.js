@@ -687,32 +687,35 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
     const h = F0.pos.y > HIGH ? 0.01 : F0.pos.y + 60;
     if (F0.pos.y > HIGH) {
       // lifter: a machinery cradle slung under the deck, outriggers, four engines burning downward
-      const U = upright(F0);
-      addBox(U, 0, -5.2, 0, 17, 4.4, 12, dark);
-      addBox(U, 0, -6.2, 0, 44, 1.6, 4, dark);
-      addBox(U, 0, -8.4, 0, 9, 2.4, 9, [0.6, 0.85, 1, 4]);
+      addBox(F0, 0, -5.2, 0, 17, 4.4, 12, dark);
+      addBox(F0, 0, -6.2, 0, 44, 1.6, 4, dark);
+      addBox(F0, 0, -8.4, 0, 9, 2.4, 9, [0.6, 0.85, 1, 4]);
       for (const sx of [-1, 1]) {
-        addBox(U, sx * 21, -6.4, 0, 7, 6.5, 15, dark);
-        addBox(U, sx * 21, -2.9, 0, 5, 0.6, 11, dark);
-        addBox(U, sx * 24.6, -5, 0, 0.3, 0.5, 9, [1, 0.12, 0.05, 1.7]);
+        addBox(F0, sx * 21, -6.4, 0, 7, 6.5, 15, dark);
+        addBox(F0, sx * 21, -2.9, 0, 5, 0.6, 11, dark);
+        addBox(F0, sx * 24.6, -5, 0, 0.3, 0.5, 9, [1, 0.12, 0.05, 1.7]);
         for (const sz of [-1, 1]) {
-          addBox(U, sx * 21, -10.2, sz * 4.4, 4.6, 1.2, 4.6, dark);
-          addBox(U, sx * 21, -10.9, sz * 4.4, 3.4, 0.3, 3.4, [0.5, 0.8, 1, 1]);
-          const jm = new THREE.Matrix4().makeScale(1, 22 + rc() * 8, 1);
-          jm.setPosition(F0.pos.x - ox + U.right.x * sx * 21 + U.fwd.x * sz * 4.4, F0.pos.y - 11 - oy, F0.pos.z - oz + U.right.z * sx * 21 + U.fwd.z * sz * 4.4);
+          addBox(F0, sx * 21, -10.2, sz * 4.4, 4.6, 1.2, 4.6, dark);
+          addBox(F0, sx * 21, -10.9, sz * 4.4, 3.4, 0.3, 3.4, [0.5, 0.8, 1, 1]);
+          const jm = new THREE.Matrix4().makeBasis(F0.right, F0.up.clone().multiplyScalar(22 + rc() * 8), F0.fwd);
+          const jp = F0.pos.clone().addScaledVector(F0.right, sx * 21).addScaledVector(F0.up, -11).addScaledVector(F0.fwd, sz * 4.4);
+          jm.setPosition(jp.x - ox, jp.y - oy, jp.z - oz);
           jets.push(jm);
         }
       }
     }
     if (F0.pos.y <= HIGH) {
-      // pier: twin legs tied together on the way down, a hammerhead with raking struts under the deck
-      const U = upright(F0), top = -4.2;
+      // pier: twin legs tied together on the way down, a hammerhead with raking struts under the deck.
+      // The head lies against the belly and leans with the road; the legs stay plumb and are cut to meet it.
+      const U = upright(F0), cr = Math.cos(F0.roll), sr = Math.sin(F0.roll);
+      const plumb = (x, y) => [x * cr + y * sr, y * cr - x * sr, 0];   // a point on the leaning road, seen from the plumb frame
       for (const sx of [-1, 1]) {
+        const top = (-3.7 - sx * 2.9 * sr) / cr;
         addBox(U, sx * 2.9, top - h / 2, 0, 2.5, h, 4.2, dark);
-        addStrut(U, [sx * 3.4, -17, 0], [sx * 10, -2.7, 0], 1.5);
-        addBox(U, sx * 9.6, -2.7, 0, 3.4, 1.2, 5, dark);
+        addStrut(U, [sx * 3.4, -17, 0], plumb(sx * 9.6, -3.1), 1.5);
+        addBox(F0, sx * 9.6, -2.7, 0, 3.4, 1.2, 5, dark);
       }
-      addBox(U, 0, -3.5, 0, 17, 1.7, 5.4, dark);
+      addBox(F0, 0, -3.5, 0, 17, 1.7, 5.4, dark);
       for (let y = 17; y < Math.min(h, 150); y += 27) {
         addBox(U, 0, -y, 0, 3.4, 2.2, 3, dark);
         addStrut(U, [-1.8, -y - 2, 0], [1.8, -y - 25, 0], 0.7);
