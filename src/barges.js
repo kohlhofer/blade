@@ -7,8 +7,9 @@ import { mulberry, clamp, smooth } from './util.js';
 
 // Slow traffic: a junk that sells noodles, a scow full of rubbish, a market on a raft.
 // Some sail across above the road, by canals kept open between the towers; some are tied up beside it. Bow is -Z, the deck is near y = 0.
-// aMat: 0 steel, 1 timber, 2 roof tile, 3 warm light, 4 sail or awning, 5 lift field, 6 red lamp, 7 rubbish, 8 green glass, 9 spinning fan
-const M = { steel: 0, wood: 1, tile: 2, warm: 3, cloth: 4, lift: 5, red: 6, junk: 7, glass: 8, fan: 9 };
+// All of it is steel, and old: plates renewed, holes patched, things bolted on by one owner after another.
+// aMat: 0 bare steel, 1 painted steel, 2 roof tile, 3 warm light, 4 sail or awning, 5 lift field, 6 red lamp, 7 rubbish, 8 green glass, 9 spinning fan, 10 galvanised patch, 11 red lead patch, 12 a plate off something else
+const M = { steel: 0, paint: 1, tile: 2, warm: 3, cloth: 4, lift: 5, red: 6, junk: 7, glass: 8, fan: 9, zinc: 10, lead: 11, stray: 12 };
 
 const ycyl = (out, x, y0, y1, z, r0, r1, mat, n = 10) => {
   for (let k = 0; k < n; k++) {
@@ -40,9 +41,39 @@ function roof(out, y, z, w, d, h) {
   };
   for (let i = 0; i < tiers.length - 1; i++) { const A = loop(tiers[i]), B = loop(tiers[i + 1]); for (let k = 0; k < 8; k++) quad(out, A[k], A[(k + 1) % 8], B[(k + 1) % 8], B[k], M.tile); }
   const top = loop(tiers[3]); quad(out, top[0], top[2], top[4], top[6], M.tile);
-  const eave = loop(tiers[0]); quad(out, eave[0], eave[2], eave[4], eave[6], M.wood);
+  const eave = loop(tiers[0]); quad(out, eave[0], eave[2], eave[4], eave[6], M.paint);
   for (const k of [0, 2, 4, 6]) { const p = eave[k]; ycyl(out, p.x, p.y - 1.1, p.y - 0.2, p.z, 0.32, 0.32, M.red, 6); }
-  box(out, -w * 0.24, w * 0.24, y + h, y + h + 0.35, z - 0.2, z + 0.2, M.wood);
+  box(out, -w * 0.24, w * 0.24, y + h, y + h + 0.35, z - 0.2, z + 0.2, M.paint);
+}
+// What the years have added to a hull. side(z, y) is the half width of its flank there, for y from lo(z) to hi(z).
+function refit(out, seed, z0, z1, side, lo, hi, patches, tyres) {
+  const r = mulberry(seed), kinds = [M.zinc, M.lead, M.stray, M.zinc, M.paint];
+  for (let i = 0; i < patches; i++) {
+    const s = r() < 0.5 ? -1 : 1, w = 1 + r() * 2.6, z = z0 + r() * (z1 - z0 - w), a = lo(z), b = hi(z), h = Math.min(0.7 + r() * 1.1, b - a), y = a + r() * (b - a - h), sk = (r() - 0.5) * 0.25, m = kinds[Math.floor(r() * 5)];
+    const at = (zz, yy, o) => V(s * (side(zz, yy) + o), yy, zz), c = [[z, y], [z + w, y + sk], [z + w, y + h + sk], [z, y + h]];
+    quad(out, ...c.map(([u, v]) => at(u, v, 0.14)), m);
+    c.forEach((p, k) => { const q = c[(k + 1) % 4]; quad(out, at(...p, 0.14), at(...q, 0.14), at(...q, -0.05), at(...p, -0.05), M.steel); });
+  }
+  // old tyres for fenders, on short chains
+  for (let i = 0; i < tyres; i++) for (const s of [-1, 1]) {
+    const z = z0 + ((i + 0.3 + r() * 0.4) / tyres) * (z1 - z0), y = lo(z) + 0.35 + r() * 0.5, x = s * (side(z, y) + 0.3), p = (k) => V(x, y + Math.cos(k * 0.7854) * 0.55, z + Math.sin(k * 0.7854) * 0.55);
+    for (let k = 0; k < 8; k++) rod(out, p(k), p(k + 1), 0.2, M.fan + 4);
+    rod(out, p(0), V(s * side(z, hi(z)), hi(z) + 0.1, z), 0.05, M.steel);
+  }
+  // a pipe that had to go outside, dodging whatever was there first
+  for (const s of [-1, 1]) {
+    let z = z0 + 2, y = lo(z) + (hi(z) - lo(z)) * 0.75;
+    while (z < z1 - 5) { const n = z + 3 + r() * 4, yn = lo(n) + (hi(n) - lo(n)) * (0.55 + r() * 0.35), X = (a, b) => s * (side(a, b) + 0.32); rod(out, V(X(z, y), y, z), V(X(n, y), y, n), 0.13, r() < 0.4 ? M.zinc : M.steel); rod(out, V(X(n, y), y, n), V(X(n, yn), yn, n), 0.13, M.steel); z = n; y = yn; }
+  }
+}
+// machinery nobody drew: coolers and lockers, each a different make. at: [x, y, z] it stands on
+function lumber(out, seed, at) {
+  const r = mulberry(seed);
+  for (const [x, y, z] of at) {
+    const w = 0.6 + r() * 0.6, h = 0.8 + r() * 0.9, d = 0.7 + r() * 0.8, m = [M.zinc, M.stray, M.steel, M.lead][Math.floor(r() * 4)];
+    box(out, x - w, x + w, y, y + h, z - d, z + d, m);
+    if (r() < 0.6) ycyl(out, x, y + h, y + h + 0.14, z, 0.42, 0.42, M.steel, 8); else rod(out, V(x + w * 0.6, y + h, z), V(x + w * 0.6, y + h + 2 + r() * 2.5, z), 0.05, M.steel);
+  }
 }
 // the arm that carries an engine: a braced spar, a slew ring, a fork round the pivot
 function arm(out, x0, [x, y, z, k]) {
@@ -59,7 +90,7 @@ function turbine(out) {
   for (let k = 0; k < 9; k++) {   // nozzle petals, and pipework along the casing
     const a = (k / 9) * 6.28319, c = Math.cos(a), n = Math.sin(a);
     rod(out, V(c * 0.86, -1.9, n * 0.86), V(c * 0.98, -3.0, n * 0.98), 0.2, M.steel);
-    if (k % 3 === 0) { rod(out, V(c * 1.42, 1.5, n * 1.42), V(c * 1.24, -1.2, n * 1.24), 0.11, M.wood); rod(out, V(c * 1.24, -1.2, n * 1.24), V(c * 0.9, -1.8, n * 0.9), 0.11, M.wood); }
+    if (k % 3 === 0) { rod(out, V(c * 1.42, 1.5, n * 1.42), V(c * 1.24, -1.2, n * 1.24), 0.11, M.paint); rod(out, V(c * 1.24, -1.2, n * 1.24), V(c * 0.9, -1.8, n * 0.9), 0.11, M.paint); }
   }
   ycyl(out, 0, -2.25, -2.2, 0, 0.74, 0.74, M.lift, 14);
 }
@@ -100,43 +131,48 @@ function junk(out) {
   const U = (w, top, bot) => [[-w, top], [-w * 0.94, (top + bot) / 2], [-w * 0.5, bot], [w * 0.5, bot], [w * 0.94, (top + bot) / 2], [w, top]];
   loft(out, [
     { z: -22, p: U(2.4, 5.4, 3.2) }, { z: -17, p: U(4.4, 3.0, -0.2) }, { z: -8, p: U(5.8, 1.2, -2.8) }, { z: 6, p: U(6, 1.0, -3) }, { z: 15, p: U(5.4, 2.6, -2) }, { z: 21, p: U(4.8, 5.2, 1.2) },
-  ], M.wood);
+  ], M.paint);
   // rubbing strakes and a rail along the sheer
   const sheer = [[-22, 2.4, 5.4], [-17, 4.4, 3.0], [-8, 5.8, 1.2], [6, 6, 1.0], [15, 5.4, 2.6], [21, 4.8, 5.2]];
   for (const s of [-1, 1]) for (let i = 0; i < 5; i++) {
     const [z0, w0, y0] = sheer[i], [z1, w1, y1] = sheer[i + 1];
-    rod(out, V(s * w0, y0, z0), V(s * w1, y1, z1), 0.28, M.wood); rod(out, V(s * w0, y0 + 1.2, z0), V(s * w1, y1 + 1.2, z1), 0.09, M.wood); rod(out, V(s * w0, y0, z0), V(s * w0, y0 + 1.2, z0), 0.09, M.wood);
+    rod(out, V(s * w0, y0, z0), V(s * w1, y1, z1), 0.28, M.paint); rod(out, V(s * w0, y0 + 1.2, z0), V(s * w1, y1 + 1.2, z1), 0.09, M.paint); rod(out, V(s * w0, y0, z0), V(s * w0, y0 + 1.2, z0), 0.09, M.paint);
     rod(out, V(s * w0 * 0.99, y0 - 1.4, z0), V(s * w1 * 0.99, y1 - 1.4, z1), 0.16, M.steel);
   }
   // eyes on the bow
   for (const s of [-1, 1]) { rod(out, V(s * 3.7, 2.7, -18.6), V(s * 4.1, 2.7, -18.2), 0.62, M.warm); rod(out, V(s * 4.0, 2.7, -18.6), V(s * 4.35, 2.7, -18.2), 0.26, M.steel); }
   // the kitchen, open to the street all along both sides
-  box(out, -4.2, 4.2, 1.0, 2.6, -6, 9, M.wood); box(out, -4.0, 4.0, 2.6, 4.6, -5.8, 8.8, M.warm);
+  box(out, -4.2, 4.2, 1.0, 2.6, -6, 9, M.paint); box(out, -4.0, 4.0, 2.6, 4.6, -5.8, 8.8, M.warm);
   for (const s of [-1, 1]) {
-    for (let k = 0; k <= 6; k++) box(out, s * 4.1 - 0.14, s * 4.1 + 0.14, 2.5, 4.9, -5.9 + k * 2.45 - 0.14, -5.9 + k * 2.45 + 0.14, M.wood);
-    box(out, Math.min(s * 4.1, s * 5.2), Math.max(s * 4.1, s * 5.2), 2.4, 2.58, -6, 9, M.wood);      // counter
+    for (let k = 0; k <= 6; k++) box(out, s * 4.1 - 0.14, s * 4.1 + 0.14, 2.5, 4.9, -5.9 + k * 2.45 - 0.14, -5.9 + k * 2.45 + 0.14, M.paint);
+    box(out, Math.min(s * 4.1, s * 5.2), Math.max(s * 4.1, s * 5.2), 2.4, 2.58, -6, 9, M.paint);      // counter
     plate(out, [[4.1, 4.9], [6.4, 4.1], [6.4, 4.2], [4.1, 5.05]], -6, 9, (u, v, t) => V(s * u, v, t), M.cloth); // awning
     for (let k = 0; k < 7; k++) ycyl(out, s * 5.7, 1.1, 1.9, -5 + k * 2.2, 0.3, 0.36, M.steel, 6);     // stools
   }
   roof(out, 4.9, 1.5, 10, 16.5, 3);
-  box(out, -2.6, 2.6, 7.4, 9.6, -2.5, 5.5, M.warm); for (const x of [-2.6, 2.6]) for (const z of [-2.5, 0.2, 2.8, 5.5]) box(out, x - 0.14, x + 0.14, 7.4, 9.7, z - 0.14, z + 0.14, M.wood);
+  box(out, -2.6, 2.6, 7.4, 9.6, -2.5, 5.5, M.warm); for (const x of [-2.6, 2.6]) for (const z of [-2.5, 0.2, 2.8, 5.5]) box(out, x - 0.14, x + 0.14, 7.4, 9.7, z - 0.14, z + 0.14, M.paint);
   roof(out, 9.6, 1.5, 6.6, 9.6, 2.6);
   // stern castle
-  box(out, -3.8, 3.8, 3.4, 6.2, 12.5, 19, M.wood); box(out, -3.86, 3.86, 4.4, 5.5, 13.4, 18.2, M.warm); roof(out, 6.2, 15.8, 8.4, 7.4, 2.4);
+  box(out, -3.8, 3.8, 3.4, 6.2, 12.5, 19, M.paint); box(out, -3.86, 3.86, 4.4, 5.5, 13.4, 18.2, M.warm); roof(out, 6.2, 15.8, 8.4, 7.4, 2.4);
   ycyl(out, 1.6, 7.2, 11.4, 9.8, 0.34, 0.34, M.steel, 8); ycyl(out, 1.6, 11.4, 11.9, 9.8, 0.7, 0.1, M.steel, 8);     // the range flue
   // battened sails
   for (const [z, h, w] of [[-12, 19, 8.5], [10.8, 13, 5.5]]) {
     const y0 = z < 0 ? 4 : 11.5;
-    ycyl(out, 0, y0 - 3, y0 + h, z, 0.3, 0.16, M.wood, 8);
+    ycyl(out, 0, y0 - 3, y0 + h, z, 0.3, 0.16, M.paint, 8);
     const edge = Array.from({ length: 7 }, (_, k) => { const t = k / 6; return [z - w * 0.28 * (1 - t * 0.3), z + w * (0.95 - 0.25 * t - 0.45 * t * t), y0 + 0.6 + t * (h - 2.4) + t * 1.0]; });
     for (let k = 0; k < 6; k++) {
       const [a0, b0, y] = edge[k], [a1, b1, yy] = edge[k + 1], lean = 1.1, mid = 0.35;
       plate(out, [[a0, y], [b0, y + lean], [(b0 + b1) / 2 - mid, (y + yy) / 2 + lean], [b1, yy + lean], [a1, yy]], -0.05, 0.05, (u, v, t) => V(t, v, u), M.cloth);
-      rod(out, V(0, y, a0 - 0.3), V(0, y + lean, b0 + 0.3), 0.1, M.wood);
+      rod(out, V(0, y, a0 - 0.3), V(0, y + lean, b0 + 0.3), 0.1, M.paint);
     }
   }
   lanterns(out, V(0, 6.4, -21.6), V(0, 21, -12), 1.2, 7); lanterns(out, V(0, 21, -12), V(0, 23, 10.8), 5, 13); lanterns(out, V(0, 23, 10.8), V(0, 6.6, 20.8), 1.5, 7);
   for (const s of [-1, 1]) lanterns(out, V(s * 4.4, 4.4, -17), V(s * 5.8, 6, -6), 1, 6);
+  const along = (z, j) => { let i = 0; while (i < 4 && z > sheer[i + 1][0]) i++; const t = clamp((z - sheer[i][0]) / (sheer[i + 1][0] - sheer[i][0]), 0, 1); return sheer[i][j] + (sheer[i + 1][j] - sheer[i][j]) * t; };
+  refit(out, 11, -17, 19, (z, y) => along(z, 1) * (1 - 0.06 * clamp((along(z, 2) - y) / 1.9, 0, 1)), (z) => along(z, 2) - 1.8, (z) => along(z, 2) - 0.1, 22, 4);
+  // lengths of rail lost, and made good with whatever plate there was
+  for (const [s, i, m] of [[1, 1, M.zinc], [-1, 2, M.stray], [1, 3, M.lead]]) { const [za, wa, ya] = sheer[i], [zb, wb, yb] = sheer[i + 1], g = (t, h) => V(s * (wa + (wb - wa) * t + 0.12), ya + (yb - ya) * t + h, za + (zb - za) * t); quad(out, g(0.12, 0), g(0.6, 0), g(0.6, 1.25), g(0.12, 1.05), m); }
+  lumber(out, 5, [[-3.2, 1.7, -8.6], [2.9, 1.7, -9], [-3.4, 3.2, 11], [3.3, 4.6, 19.8]]);
   for (const e of ENGINES.junk) arm(out, 5.2, e);
 }
 
@@ -151,6 +187,8 @@ function scow(out) {
   }
   box(out, -7, 7, 1.4, 4.6, -28.4, -28, M.steel); box(out, -7, 7, 1.4, 5.4, 17, 17.4, M.steel);
   for (const z of [-13, 2]) box(out, -7, 7, 1.4, 4.8, z - 0.2, z + 0.2, M.steel);
+  refit(out, 23, -29, 29, () => 7.2, () => -1.9, () => 1.2, 20, 5); refit(out, 29, -27, 16, () => 7.2, () => 1.6, () => 5.2, 18, 0);
+  lumber(out, 9, [[-3.6, 5.4, 27], [3.7, 5.4, 22], [-4, 5.4, 21.5], [0, 9.4, 23], [3.9, 5.4, 30]]);
   // the load: heaped highest down the middle
   for (let k = 0; k < 230; k++) {
     const x = (r() - 0.5) * 12.6, z = -27 + r() * 43, s = 0.5 + r() * 1.5, top = 3.2 + 4.6 * Math.exp(-(x * x) / 14) * (0.7 + 0.5 * Math.sin(z * 0.35 + 1));
@@ -172,14 +210,14 @@ function scow(out) {
 
 function market(out) {
   const r = mulberry(31);
-  loft(out, [{ z: -25, p: sec(5.4, 0.8, -0.8, 0.4) }, { z: -21, p: sec(8, 0.8, -1.8, 0.6) }, { z: 21, p: sec(8, 0.8, -1.8, 0.6) }, { z: 25, p: sec(5.4, 0.8, -0.8, 0.4) }], M.wood);
+  loft(out, [{ z: -25, p: sec(5.4, 0.8, -0.8, 0.4) }, { z: -21, p: sec(8, 0.8, -1.8, 0.6) }, { z: 21, p: sec(8, 0.8, -1.8, 0.6) }, { z: 25, p: sec(5.4, 0.8, -0.8, 0.4) }], M.paint);
   for (let k = 0; k < 13; k++) box(out, -8.2, 8.2, -2.3, -1.7, -20.5 + k * 3.4, -20 + k * 3.4, M.steel);
   // stalls down both sides, each under its own awning
   for (const s of [-1, 1]) for (let k = 0; k < 8; k++) {
     const z = -20 + k * 5.2, w = 4.2, h = 2.5 + r() * 0.8, x0 = s * 4.2, x1 = s * 7.2, a = Math.min(x0, x1), b = Math.max(x0, x1);
     if (k === 5 && s > 0) continue;   // the gangway
-    box(out, a, b, 0.8, 1.9, z, z + w, M.wood); box(out, a + 0.2, b - 0.2, 1.9, 1.98, z + 0.2, z + w - 0.2, r() < 0.5 ? M.junk : M.warm);
-    box(out, s * 4.1 - 0.1, s * 4.1 + 0.1, 0.8, h + 1, z, z + w, r() < 0.6 ? M.warm : M.wood);
+    box(out, a, b, 0.8, 1.9, z, z + w, M.paint); box(out, a + 0.2, b - 0.2, 1.9, 1.98, z + 0.2, z + w - 0.2, r() < 0.5 ? M.junk : M.warm);
+    box(out, s * 4.1 - 0.1, s * 4.1 + 0.1, 0.8, h + 1, z, z + w, r() < 0.6 ? M.warm : M.paint);
     plate(out, [[4, h + 1.4], [8.6, h + 0.4], [8.6, h + 0.52], [4, h + 1.55]], z - 0.2, z + w + 0.2, (u, v, t) => V(s * u, v, t), k % 3 ? M.cloth : M.tile);
     for (const q of [z, z + w]) rod(out, V(s * 8.2, 0.8, q), V(s * 8.2, h + 0.5, q), 0.07, M.steel);
   }
@@ -187,7 +225,7 @@ function market(out) {
   for (let l = 0; l < 3; l++) for (let k = 0; k < 6 - l; k++) {
     const z = -17 + k * 5.7 + l * 2.4, y = 4.6 + l * 3, o = (r() - 0.5) * 1.6;
     if (r() < 0.12) continue;
-    box(out, -3.6 + o, 3.6 + o, y, y + 2.8, z, z + 5.3, r() < 0.4 ? M.cloth : M.steel);
+    box(out, -3.6 + o, 3.6 + o, y, y + 2.8, z, z + 5.3, r() < 0.3 ? M.cloth : [M.steel, M.paint, M.stray, M.zinc, M.lead][(k * 3 + l * 2) % 5]);
     for (const s of [-1, 1]) if (r() < 0.75) box(out, s * 3.65 + o - 0.05, s * 3.65 + o + 0.05, y + 0.9, y + 2, z + 1, z + 3 + r() * 1.4, M.warm);
     if (r() < 0.5) box(out, 3.6 + o, 4.8 + o, y, y + 0.15, z + 0.4, z + 4.9, M.steel);
   }
@@ -197,6 +235,8 @@ function market(out) {
   ycyl(out, 0, 0.8, 22, -19.5, 0.26, 0.14, M.steel, 6); ycyl(out, 0, 0.8, 20, 19.5, 0.26, 0.14, M.steel, 6);
   for (const s of [-1, 1]) { lanterns(out, V(0, 21, -19.5), V(s * 8.2, 4, 0), 1.5, 9); lanterns(out, V(s * 8.2, 4, 0), V(0, 19, 19.5), 1.5, 9); }
   lanterns(out, V(0, 21.6, -19.5), V(0, 19.8, 19.5), 2.4, 16);
+  refit(out, 41, -20, 20, () => 8, () => -1.3, () => 0.6, 18, 6);
+  lumber(out, 13, [[-2.4, 13.4, 5], [2.6, 10.6, 12], [-2.2, 7.4, -18], [2.2, 7.4, 14.5], [-6, 0.8, 22.4], [5, 0.8, -22.6]]);
   for (const e of ENGINES.market) arm(out, 7.8, e);
 }
 
@@ -222,21 +262,54 @@ void main(){
   vN = normalize(mat3(modelMatrix) * n); vec4 mv = modelViewMatrix * p; vView = mv.xyz; gl_Position = projectionMatrix * mv; }`;
 const frag = /* glsl */ `
 ${COMMON}
-uniform vec3 uCloth; uniform vec3 uTile; uniform float uSeed;
+uniform vec3 uCloth; uniform vec3 uTile; uniform vec3 uPaint; uniform float uSeed;
 varying float vMat; varying vec3 vP; varying vec3 vN; varying vec3 vO; varying vec3 vView; varying float vEng;
+// Old plate: paint faded sheet by sheet, some sheets renewed, chipped back to rust along the seams and weeping down from them.
+// worn: 0 cared for, 1 given up on. shine comes back as how much sound metal is left to catch the light.
+vec3 plating(vec2 uv, vec3 paint, float renewed, float worn, float near, out float shine){
+  // long strakes, butted wherever the sheet ran out
+  const vec2 SH = vec2(7.4, 2.35);
+  vec2 g = uv / SH; g.x += hash11(floor(g.y) * 3.7 + floor(uSeed));
+  vec2 id = floor(g), f = fract(g);
+  float h = hash21(id + floor(uSeed)), h2 = hash21(id * 1.7 + floor(uSeed) + 9.);
+  float n = fbm(uv * .55 + uSeed), fine = fbm(uv * 3.3 + uSeed * 2.);
+  vec3 c = paint * (.75 + .25 * h2 + .4 * n);
+  h /= max(renewed, .001);
+  c = h < .45 ? vec3(.15, .158, .165) * (.75 + .5 * fine) : h < .75 ? vec3(.2, .06, .035) * (.7 + .5 * n) : h < 1. ? uCloth.bgr * .22 : c;
+  vec2 e = min(f, 1. - f) * SH;
+  float edge = min(e.x, e.y);
+  float chip = smoothstep(.0, .13, worn * .3 - .27 + .13 * exp(-edge * 6.) + (n - .47) * .85 + (fine - .47) * .6);
+  vec3 rust = mix(vec3(.035, .022, .017), vec3(.15, .066, .03), smoothstep(.35, .75, fine));
+  c = mix(c, rust, chip);
+  // rust weeping from the seam above, and soot settled over everything
+  float weep = smoothstep(.5, .78, vnoise(vec2(uv.x * 4.5, uv.y * .3) + uSeed)) * (.35 + .65 * f.y);
+  c = mix(c, vec3(.075, .04, .026), weep * (.35 + .4 * worn));
+  c *= .6 + .6 * vnoise(uv * .23 + 40.);
+  float seam = smoothstep(.05, .02, edge) * near;
+  c = mix(c, vec3(.02), seam * .55) + vec3(.06) * smoothstep(.045, .0, abs(edge - .1)) * near * (.4 + .6 * fine);
+  vec2 rv = vec2(fract(uv.x * 3.2) - .5, (e.y - .2) * 3.2);
+  c *= 1. + .8 * near * near * (smoothstep(.2, .1, length(rv - vec2(0., .04))) - smoothstep(.24, .14, length(rv + vec2(0., .07))));
+  shine = (1. - chip) * (.5 + .5 * h2);
+  return c;
+}
 void main(){
   vec3 N = normalize(vN), V = worldDir(vView);
   if (dot(N, V) > 0.) N = -N;
   vec3 em = vec3(0.), alb = vec3(.06);
   float grime = .55 + .75 * fbm(vP.zy * .5 + vP.x * .3 + uSeed);
   float flick = .88 + .12 * vnoise(vec2(uTime * 5., floor(vP.z * .4) * 3. + uSeed));
-  if (vMat < .5) alb = mix(vec3(.05, .05, .048), vec3(.15, .06, .03), smoothstep(.5, .75, fbm(vP.zy * .8 + 7.))) * grime;
-  else if (vMat < 1.5) { float pl = abs(vO.y) > .7 ? vP.x : vP.y; alb = vec3(.17, .075, .035) * grime * (.7 + .3 * hash11(floor(pl * 2.2))) * (1. - .5 * smoothstep(.42, .5, abs(fract(pl * 2.2) - .5))); }
+  vec3 an = abs(vO);
+  vec2 fuv = an.y > .7 ? vP.zx : an.x > an.z ? vP.zy : vP.xy;
+  float near = smoothstep(170., 40., length(vView)), shine = 0.;
+  if (vMat < .5) alb = plating(fuv, vec3(.075, .08, .084), .12, .5, near, shine);
+  else if (vMat < 1.5) alb = plating(fuv, uPaint, .2, .4, near, shine);
   else if (vMat < 2.5) { float run = abs(vO.x) > abs(vO.z) ? vP.z : vP.x; alb = uTile * grime * (.55 + .6 * abs(sin(run * 5.))); }
   else if (vMat < 3.5) { float pane = .35 + .65 * step(.12, fract(vP.z * .82)) * step(.1, fract(vP.y * .9)); em = vec3(1., .56, .2) * 1.9 * flick * (.45 + .75 * hash21(floor(vP.zy * vec2(.82, .5)) + uSeed)) * pane; }
   else if (vMat < 4.5) { alb = uCloth * (.7 + .4 * grime) * (.8 + .2 * step(.5, fract(vP.z * .9))); em = uCloth * .28 * flick; }   // lit through from the lamps behind
   else if (vMat < 5.5) { float r = .7 + .3 * sin(uTime * 6. + vP.z); em = vec3(.3, .7, 1.) * 2.6 * r; }
   else if (vMat < 6.5) em = vec3(1., .14, .06) * 2.6 * flick;
+  else if (vMat > 12.5) alb = vec3(.012) * grime;   // rubber
+  else if (vMat > 9.5) { vec3 c = vMat < 10.5 ? vec3(.17, .18, .19) : vMat < 11.5 ? vec3(.24, .07, .04) : mix(vec3(.3, .2, .03), vec3(.03), step(.5, fract((fuv.x + fuv.y) * .7))); alb = plating(fuv + 50., c, 0., vMat < 10.5 ? .1 : .45, near * .6, shine); }
   else if (vMat < 7.5) { float h = hash21(floor(vP.xz * .8) + floor(vP.y * .7)); alb = (h < .4 ? vec3(.10, .09, .08) : h < .6 ? vec3(.2, .07, .04) : h < .8 ? vec3(.05, .1, .13) : vec3(.22, .2, .16)) * grime; }
   else if (vMat > 8.5) {   // blades, blurred into a turning disc with the burner showing through
     float a = atan(vP.z, vP.x) - uTime * 9., r = length(vP.xz);
@@ -248,6 +321,11 @@ void main(){
   alb *= 1. + vEng * 1.2; own += vEng * vec3(.3, .7, 1.2) * 2.5 * smoothstep(-.4, -2.6, vP.y);   // nozzles lit by their own burn
   vec3 light = skyBase(N) * 2.4 + uFogGlow * .8 + vec3(.03) + own + spill(vView, N) + lampLight(vView, N) + uFlash * vec3(.3, .36, .5);
   vec3 col = alb * light + skyBase(reflect(V, N)) * pow(1. - max(dot(-V, N), 0.), 4.) * .25 * uRain;
+  // the deck lamps are warm; steel is not
+  if (vMat < 2. || vMat > 9.5) col = mix(col, vec3(dot(col, vec3(.3, .5, .2))) * vec3(.95, 1., 1.08), .38);
+  // wet steel: the sky and the lamps lie along it in long smears
+  vec3 R = reflect(V, normalize(N + (vnoise(fuv * 2.3) - .5) * .25));
+  col += shine * (.16 + .5 * pow(1. - max(dot(-V, N), 0.), 3.)) * (skyBase(R) * 1.6 + own * .12 + spill(vView, N) * .25);
   gl_FragColor = vec4(applyFog(col + em, vView, mix(1., .72, clamp(dot(em, vec3(.5)), 0., 1.))), 1.);
 }`;
 // exhaust: a tapering jet with standing shocks, thrown whichever way the engine leans
@@ -273,6 +351,8 @@ void main(){
   gl_FragColor = vec4(c * 1.5 * exp(-length(vView) * uFogDensity * uAboveK * .6) * (1. - unborn(vView)), 1.);
 }`;
 const jetMat = new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: jetVert, fragmentShader: jetFrag, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+// what the yards had: sea green, mustard, grey, a white long gone, oxide red
+const PAINTS = [[0.05, 0.15, 0.14], [0.26, 0.16, 0.035], [0.1, 0.12, 0.13], [0.27, 0.26, 0.22], [0.2, 0.05, 0.035], [0.05, 0.09, 0.17]];
 const CLOTHS = [[0.75, 0.05, 0.03], [0.7, 0.28, 0.04], [0.08, 0.3, 0.36], [0.55, 0.06, 0.24]], TILES = [[0.05, 0.16, 0.12], [0.22, 0.05, 0.03], [0.08, 0.09, 0.16]];
 
 const _q = new THREE.Quaternion(), _m = new THREE.Matrix4(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _d = new THREE.Vector3();
@@ -281,6 +361,7 @@ class Barge {
     this.kind = kind;
     this.group = new THREE.Group();
     const u = { ...G, uCloth: { value: new THREE.Vector3(...CLOTHS[Math.floor(rnd() * 4)]) }, uTile: { value: new THREE.Vector3(...TILES[Math.floor(rnd() * 3)]) }, uSeed: { value: rnd() * 50 } };
+    u.uPaint = { value: new THREE.Vector3(...PAINTS[Math.floor(u.uSeed.value * 7.3) % PAINTS.length]) };
     this.mat = new THREE.ShaderMaterial({ uniforms: u, vertexShader: vert, fragmentShader: frag, side: THREE.DoubleSide });
     this.group.add(new THREE.Mesh(bargeGeometry(kind), this.mat));
     this.col = P.neon[Math.floor(rnd() * 4) % 4];
