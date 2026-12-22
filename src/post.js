@@ -51,7 +51,7 @@ const FINAL = /* glsl */ `
 uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tStreak;
 uniform float uTime; uniform float uAspect; uniform float uBlur; uniform float uLens; uniform float uBloom; uniform float uStreakK;
 uniform float uExposure; uniform float uFade; uniform float uShake; uniform vec2 uCentre;
-uniform float uGlass; uniform float uDropK; uniform float uSpeedK; uniform float uGlassT;
+uniform int uTaps; uniform float uGlass; uniform float uDropK; uniform float uSpeedK; uniform float uGlassT;
 varying vec2 vUv;
 
 float h21(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -113,14 +113,15 @@ void main(){
   const int TAPS = 12;
   float amt = uBlur * (.15 + r2 * 2.2);
   for (int i = 0; i < TAPS; i++) {
-    float k = (float(i) + n) / float(TAPS);
+    if (i >= uTaps) break;
+    float k = (float(i) + n) / float(uTaps);
     vec2 o = d * amt * k;
     float ca = .006 * r2 + .004 * amt;
     col.r += texture2D(tScene, uv - o + d * ca).r;
     col.g += texture2D(tScene, uv - o).g;
     col.b += texture2D(tScene, uv - o - d * ca).b;
   }
-  col /= float(TAPS);
+  col /= float(uTaps);
   vec3 bloom = texture2D(tBloom, uv).rgb;
   vec3 streak = texture2D(tStreak, uv).rgb;
   col += bloom * uBloom;
@@ -162,11 +163,12 @@ export class Post {
     this.mStreak = mk(STREAK, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uStep: { value: 1 } });
     this.u = {
       tScene: { value: null }, tBloom: { value: null }, tStreak: { value: null },
-      uTime: { value: 0 }, uAspect: { value: 1 }, uBlur: { value: 0 }, uLens: { value: 0 }, uBloom: { value: 0.11 }, uStreakK: { value: 0.16 },
+      uTaps: { value: 12 }, uTime: { value: 0 }, uAspect: { value: 1 }, uBlur: { value: 0 }, uLens: { value: 0 }, uBloom: { value: 0.11 }, uStreakK: { value: 0.16 },
       uExposure: { value: 1.05 }, uFade: { value: 0 }, uShake: { value: 0 }, uCentre: { value: new THREE.Vector2(0.5, 0.5) }, uGlass: { value: 0 }, uDropK: { value: 0.22 }, uSpeedK: { value: 0 }, uGlassT: { value: 0 },
     };
     this.mFinal = mk(FINAL, this.u);
     this.levels = 6;
+    this.samples = 4;
     this.mips = [];
   }
 
@@ -176,7 +178,7 @@ export class Post {
     this.sA?.dispose();
     this.sB?.dispose();
     const o = { type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false };
-    this.rt = new THREE.WebGLRenderTarget(w, h, { ...o, depthBuffer: true, samples: 4 });
+    this.rt = new THREE.WebGLRenderTarget(w, h, { ...o, depthBuffer: true, samples: this.samples });
     this.mips = [];
     let mw = w, mh = h;
     for (let i = 0; i < this.levels; i++) {

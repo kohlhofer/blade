@@ -10,6 +10,7 @@ import { makeSky, makeGround, makeRain } from './fx.js';
 import { Post } from './post.js';
 import { Landmarks } from './landmarks.js';
 import { Hauler } from './hauler.js';
+import { Governor, LEVELS, pixelRatio } from './quality.js';
 import { Barges } from './barges.js';
 import { Skylands } from './skyland.js';
 import { createAudio } from './audio.js';
@@ -36,10 +37,14 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(74, 1, 0.3, 6500);
 camera.layers.enable(1);
 
-let resScale = 1;
+// how much of everything this machine can take: ?q=0..6 pins it, otherwise it finds out, and remembers for next time
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+const governor = new Governor(Q.has('q') ? +Q.get('q') : +store.get('tears.quality') || 0);
 function resize() {
   const w = innerWidth, h = innerHeight;
-  const pr = Math.min(devicePixelRatio || 1, 2) * resScale;
+  const pr = pixelRatio(governor.level, w, h, devicePixelRatio), q = LEVELS[governor.level];
+  post.samples = q.msaa;
+  post.u.uTaps.value = q.taps;
   renderer.setPixelRatio(pr);
   renderer.setSize(w, h, true);
   const W = renderer.domElement.width, H = renderer.domElement.height;
@@ -121,14 +126,14 @@ const cloudSea = makeCloudSea();
 scene.add(cloudSea);
 const megas = new Megas(scene, track, SEED % 65536, city.pU.uPx, Q.has('mega'));
 const landmarks = new Landmarks(scene, track, paletteAt, SEED);
+const barges = new Barges(scene, track, paletteAt);
+const skylands = new Skylands(scene, track, SEED % 65536, city.bMat, Q.has('sky') ? +Q.get('sky') : undefined);
+landmarks.useBuildings(city.bMat);
 const hauler = new Hauler(scene, track, SEED, Q.has('hauler'));
 
 const BUMP_W = 4.3, BUMP_L = 8.6;
 let nextBump = 0, heroLine;
 const bumpStat = { worst: 0, hits: 0, touch: 0, maxRoll: 0 };
-const barges = new Barges(scene, track, paletteAt);
-const skylands = new Skylands(scene, track, SEED % 65536, city.bMat, Q.has('sky') ? +Q.get('sky') : undefined);
-landmarks.useBuildings(city.bMat);
 const pack = { mode: 'free', t: 0, dur: Q.has('pack') ? 1 : 10 + rnd() * 10, side: 1 };
 const _sr = new THREE.Vector3(), _su = new THREE.Vector3();
 function gantrySign(group, F, gy, ox, oy, oz, P) {
@@ -188,11 +193,13 @@ const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType,
 const cubeCam = new THREE.CubeCamera(2, 3000, cubeRT);
 G.uEnv.value = cubeRT.texture;
 const FACE_ORDER = [5, 0, 1, 5, 4, 2, 5, 0, 1, 4];
-let faceI = 0, cubeInit = false;
+let faceI = 0, cubeInit = false, envWait = 0;
 function updateEnv(pos) {
   cubeCam.position.copy(pos);
   cubeCam.updateMatrixWorld(true);
   if (!cubeInit) { cubeCam.update(renderer, scene); cubeInit = true; return; }
+  if (++envWait < LEVELS[governor.level].env) return;
+  envWait = 0;
   const f = FACE_ORDER[faceI++ % FACE_ORDER.length];
   renderer.setRenderTarget(cubeRT, f);
   renderer.render(scene, cubeCam.children[f]);
@@ -202,7 +209,7 @@ function updateEnv(pos) {
 const audio = createAudio();
 // start screen: the flight is already running behind it; the first click or key starts the sound
 const intro = document.getElementById('intro'), ctl = document.getElementById('ctl');
-const bMusic = document.getElementById('bMusic'), bFx = document.getElementById('bFx');
+const musicBtns = document.querySelectorAll('.music'), fxBtns = document.querySelectorAll('.fx'), hint = document.getElementById('hint');
 const SHOTS = 10;
 let started = Q.has('nointro'), musicOn = true, fxOn = true, ctlT = 0;
 if (started) intro.remove();
@@ -215,12 +222,22 @@ else {
   }
 }
 function begin() {
-  if (!started) { started = true; intro.classList.add('gone'); setTimeout(() => intro.remove(), 1600); }
+  if (!started) {
+    started = true; intro.classList.add('gone'); setTimeout(() => intro.remove(), 1600);
+    remind();
+  }
   audio.start();
 }
+// once the flight has had a few seconds to itself, the shortcuts pass by, once. A finger has no use for them: it gets the buttons.
+let hintT = 0;
+function remind() {
+  if (matchMedia('(hover: none)').matches) { hintT = setTimeout(showCtl, 5000); return; }
+  hintT = setTimeout(() => { hint.classList.add('on'); hintT = setTimeout(forget, 8000); }, 6000);
+}
+function forget() { clearTimeout(hintT); hint.classList.remove('on'); }
 function paint() {
-  bMusic.textContent = `music ${musicOn ? 'on' : 'off'}`; bMusic.classList.toggle('off', !musicOn);
-  bFx.textContent = `effects ${fxOn ? 'on' : 'off'}`; bFx.classList.toggle('off', !fxOn);
+  const show = (btns, name, on) => btns.forEach((b) => { b.textContent = `${name} ${on ? 'on' : 'off'}`; b.classList.toggle('off', !on); b.setAttribute('aria-pressed', on); });
+  show(musicBtns, 'music', musicOn); show(fxBtns, 'effects', fxOn);
 }
 function setMusic(v) { musicOn = v; audio.setMusic(v); paint(); showCtl(); }
 function setFx(v) { fxOn = v; audio.setFx(v); paint(); showCtl(); }
@@ -231,13 +248,18 @@ function showCtl() {
   ctlT = setTimeout(() => { ctl.classList.remove('on'); document.body.classList.remove('mouse'); }, 2600);
 }
 const fullscreen = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); };
-bMusic.addEventListener('click', (e) => { e.stopPropagation(); setMusic(!musicOn); });
-bFx.addEventListener('click', (e) => { e.stopPropagation(); setFx(!fxOn); });
+musicBtns.forEach((b) => b.addEventListener('click', () => setMusic(!musicOn)));
+fxBtns.forEach((b) => b.addEventListener('click', () => setFx(!fxOn)));
+// choosing the sound is not yet setting off
+document.getElementById('sound')?.addEventListener('pointerdown', (e) => e.stopPropagation());
+document.getElementById('sound')?.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
 addEventListener('pointermove', showCtl, { passive: true });
 ['pointerdown', 'touchstart'].forEach((e) => addEventListener(e, begin, { passive: true }));
 addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
-  if (!started) { if (k === 'enter' || k === ' ' || '1234567'.includes(k)) begin(); else return; }
+  const onToggle = e.target.closest?.('#sound');
+  if (!started) { if ((k === 'enter' || k === ' ') && !onToggle || '1234567'.includes(k)) begin(); else if (k !== 'm' && k !== 's') return; }
+  if ('1234567msf'.includes(k)) forget();   // they know
   if (k === 'm') setMusic(!musicOn);
   else if (k === 's') setFx(!fxOn);
   else if (k === 'f') fullscreen();
@@ -540,6 +562,10 @@ function updateFlight(dt) {
     placeShip(r.ship, rs, r.lat, 1.5 + 0.08 * Math.sin(time * 2.3 + i), r.rl, 0, r.yw);
     r.ship.setBoost(clamp(0.4 + r.v / 50 + 0.35 * slip, 0.15, 1));
     r.ship.group.visible = Math.abs(r.off) < 900;
+    // out of sight, somebody else takes the slot
+    const away = r.off < -170 || r.off > 330;
+    if (away && !r.away && shot.mode !== 'flyby') { r.away = true; r.ship.become(fromGarage(RIVALS.map((o) => o.ship.model))); }
+    else if (Math.abs(r.off) < 100) r.away = false;
     // sitting in someone's spray
     if (r.off > 3 && r.off < 46 && Math.abs(r.lat - hero.lat) < 3) wake = Math.max(wake, (1 - r.off / 46) * (1 - Math.abs(r.lat - hero.lat) / 3));
   });
@@ -562,10 +588,6 @@ function updateFlight(dt) {
       if (j > 1.5 && Math.abs(ds) < 60 && time > nextBump) { nextBump = time + 0.6; bumpStat.hits++; audio.pass('wall', dir, clamp(j / 8, 0.3, 0.9)); }
     } else {
       // nose to tail: the one behind is held off the one ahead
-    // out of sight, somebody else takes the slot
-    const away = r.off < -170 || r.off > 330;
-    if (away && !r.away && shot.mode !== 'flyby') { r.away = true; r.ship.become(fromGarage(RIVALS.map((o) => o.ship.model))); }
-    else if (Math.abs(r.off) < 100) r.away = false;
       const dir = ds >= 0 ? 1 : -1;
       if (A.h) { B.off += dir * penS; B.v = dir > 0 ? Math.max(B.v, 0) : Math.min(B.v, 0); }
       else { A.off -= dir * penS * 0.5; B.off += dir * penS * 0.5; const m = (A.v + B.v) / 2; A.v = m; B.v = m; }
@@ -616,6 +638,7 @@ function updateSpill() {
   };
   for (const g of city.chunks.values()) { const L = g.userData.lights; if (L) for (const l of L) if (Math.abs(l.z - pz) < 200) add(l.x, l.y, l.z, l.r, l.g, l.b, l.pw, 200); }
   for (const l of landmarks.live) if (l.light) add(l.light.x, l.light.y, l.light.z, l.light.r, l.light.g, l.light.b, l.light.pw * (0.8 + 0.2 * Math.sin(time * 9 + l.s)), 420);
+  for (const l of barges.lights) add(l.x, l.y, l.z, l.r, l.g, l.b, l.pw, 200);
   spillC.sort((a, b) => b.score - a.score);
   for (let i = 0; i < 4; i++) {
     const c = spillC[i];
@@ -638,7 +661,6 @@ function updateLampMap() {
       if (B[k + 5] < deck) continue;
       const cx = (x0 + x1) / 2 - lx, cz = (z0 + z1) / 2 - lz;
       const dc = Math.hypot(cx, cz);
-  for (const l of barges.lights) add(l.x, l.y, l.z, l.r, l.g, l.b, l.pw, 200);
       if (dc > 640 || (lx > x0 && lx < x1 && lz > z0 && lz < z1)) continue;
       const ac = Math.atan2(cz, cx), hs = Math.atan2(Math.hypot(x1 - x0, z1 - z0) / 2, Math.max(dc, 1));
       const b0 = Math.floor(((ac - hs) / TAU + 0.5) * 512), b1 = Math.ceil(((ac + hs) / TAU + 0.5) * 512);
@@ -663,26 +685,37 @@ nextShot();
 shot.mode = manual || 'chase';
 shot.dur = 14;
 
-let last = performance.now(), frameMs = 16, perfT = 0, lastDown = 0;
+let last = performance.now(), frameMs = 16;
+const RAIN_ALL = rain.geometry.attributes.position.count;
+function applyQuality() {
+  resize();
+  rain.geometry.setDrawRange(0, Math.floor((RAIN_ALL * LEVELS[governor.level].rain) / 2) * 2);
+}
+applyQuality();
+// a hidden tab is not a slow one
+document.addEventListener('visibilitychange', () => governor.reset());
 const RAIN_V = new THREE.Vector3(5, -27, 2.5);
 const mod = (a, n) => ((a % n) + n) % n;
 
 function frame(now) {
   requestAnimationFrame(frame);
-  let dt = (now - last) / 1000;
+  const raw = now - last;
+  let dt = raw / 1000;
   last = now;
   if (dt > 0.25) dt = 1 / 60; // tab was away; do not leap
   dt = Math.min(dt, 1 / 20);
   time += dt;
   G.uTime.value = time;
-  frameMs = lerp(frameMs, dt * 1000, 0.05);
+  frameMs = lerp(frameMs, Math.min(raw, 400), 0.05);
 
   updateFlight(dt);
   updateTrack(S);
-  city.update(shipPos.z, 1750, 640);
+  city.update(shipPos.z, LEVELS[governor.level].ahead, 640);
   landmarks.update(S, time, dt, camera);
   hauler.update(S, dt, tunnelAmt);
   megas.update(S);
+  barges.update(S, time);
+  skylands.update(S);
   updateSpill();
   updateLampMap();
   track.trim(S);
@@ -714,8 +747,6 @@ function frame(now) {
   shipU.uShipFwdV.value.copy(shipFwd).transformDirection(camera.matrixWorldInverse);
   shipU.uBoost.value = boost;
   hero.u.uUnder.value.copy(paletteAt(S).edge).multiplyScalar(0.25);
-  barges.update(S, time);
-  skylands.update(S);
 
   updateEnv(_v3.copy(shipPos).addScaledVector(UP, 2.5));
 
@@ -730,18 +761,13 @@ function frame(now) {
   swell = damp(swell, sw, 0.8, dt);
   audio.update(dt, { speed: clamp((speed - 70) / 130, 0, 1), boost, tunnel: tunnelAmt, rain: rainAmt, mood: 0.5 + 0.5 * noise1(S / 5200, SEED + 91), density: track.densityAt(S), clear: clearAmt, swell });
 
-  // keep it fluid: shed pixels before shedding frames
-  perfT += dt;
-  if (perfT > 3) {
-    perfT = 0;
-    if (frameMs > 21 && resScale > 0.5) { resScale *= 0.85; lastDown = time; resize(); }
-    else if (frameMs < 17.2 && resScale < 1 && time - lastDown > 40) { resScale = Math.min(1, resScale / 0.9); resize(); }
-  }
+  // keep it fluid: shed detail before shedding frames
+  if (!Q.has('q') && document.visibilityState === 'visible' && governor.tick(raw)) { applyQuality(); store.set('tears.quality', governor.level); }
 }
 window.__audio = audio;
-window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, G };
+window.__dbg = { bumpStat, RIVALS, pack, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, G };
 window.__cam = camera;
 window.__shot = shot;
 window.__lm = () => ({ all: track.landmarks.map((l) => [Math.round(l.s), l.type, !!l.done, !!l.tun]), live: landmarks.live.map((l) => [Math.round(l.s), l.g.children.length]) });
-window.__state = () => ({ S, speed, mode: shot.mode, frameMs, resScale, seed: SEED, camY: camera.position.y, clear: clearAmt, rain: W.rain, dens: track.densityAt(S), pack: pack.mode, slot: F.slot });
+window.__state = () => ({ S, speed, mode: shot.mode, frameMs, q: governor.level, pr: renderer.getPixelRatio(), seed: SEED, camY: camera.position.y, clear: clearAmt, rain: W.rain, dens: track.densityAt(S), pack: pack.mode, slot: F.slot });
 requestAnimationFrame(frame);

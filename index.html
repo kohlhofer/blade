@@ -8,18 +8,17 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
   canvas { display: block; width: 100vw; height: 100vh; }
   #err { display: none; position: fixed; inset: 0 auto auto 0; max-width: 90vw; max-height: 60vh; overflow: auto; margin: 0; padding: 10px; font: 11px/1.4 Menlo, monospace; color: #f66; background: rgba(0,0,0,.85); white-space: pre-wrap; z-index: 9; }
-  #hint { position: fixed; right: 22px; bottom: 18px; font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .32em; text-transform: uppercase; color: rgba(190, 215, 235, .42); opacity: 0; animation: hint 9s ease 2.5s 1 both; transition: opacity 1s; pointer-events: none; }
-  #hint.gone { opacity: 0 !important; animation: none; }
+  #hint { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: 92vw; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 26px; font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .24em; text-transform: uppercase; color: rgba(190, 215, 235, .5); opacity: 0; transition: opacity 1.8s ease; pointer-events: none; }
+  #hint.on { opacity: 1; }
+  #hint b { font-weight: 600; color: rgba(255, 190, 100, .8); margin-right: 5px; }
   #view { position: fixed; left: 22px; bottom: 18px; font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .32em; text-transform: uppercase; color: rgba(190, 215, 235, .6); opacity: 0; transition: opacity .6s; pointer-events: none; }
   #view.on { opacity: 1; transition: opacity .1s; }
   body.mouse { cursor: default; }
   #intro { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(2,4,8,.55), rgba(0,0,0,.9)); color: rgba(205, 225, 240, .86); font: 500 11px/1.9 "Helvetica Neue", Arial, sans-serif; letter-spacing: .3em; text-transform: uppercase; text-align: center; cursor: pointer; transition: opacity 1.4s; z-index: 5; }
   #intro.gone { opacity: 0; pointer-events: none; }
   #intro h1 { margin: 0 0 6px; font: 300 clamp(26px, 5vw, 54px)/1.1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .42em; color: #dfeefa; text-shadow: 0 0 28px rgba(60, 190, 255, .55); }
-  #intro p { margin: 0 0 34px; color: rgba(190, 215, 235, .5); }
-  #intro dl { display: grid; grid-template-columns: auto auto; gap: 2px 26px; margin: 0 auto 38px; width: max-content; text-align: left; }
-  #intro dt { color: #ffb347; text-align: right; }
-  #intro dd { margin: 0; color: rgba(205, 225, 240, .72); }
+  #intro h1 { margin-bottom: 46px; }
+  #sound { display: flex; justify-content: center; gap: 12px; margin: 34px auto 0; width: max-content; cursor: default; }
   #intro > div:first-child { padding-bottom: 150px; }
   #intro .go { font: 600 13px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .5em; text-transform: uppercase; color: #05080c; background: #ffb347; border: 0; padding: 18px 34px 18px 40px; cursor: pointer; box-shadow: 0 0 34px rgba(255, 170, 60, .55), 0 0 0 1px rgba(255, 210, 150, .6) inset; animation: pulse 2.4s ease-in-out infinite; transition: background .2s, transform .2s; }
   #intro .go span { letter-spacing: 0; margin-left: 6px; opacity: .6; }
@@ -32,9 +31,9 @@
   @media (max-height: 560px) { #band { display: none; } #intro > div:first-child { padding-bottom: 0; } }
   #ctl { position: fixed; right: 20px; bottom: 16px; display: flex; gap: 10px; opacity: 0; transition: opacity .6s; pointer-events: none; z-index: 4; }
   #ctl.on { opacity: 1; pointer-events: auto; }
-  #ctl button { font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .28em; text-transform: uppercase; color: rgba(205, 225, 240, .85); background: rgba(8, 12, 18, .55); border: 1px solid rgba(190, 215, 235, .3); padding: 9px 12px; cursor: pointer; }
-  #ctl button.off { color: rgba(190, 215, 235, .4); border-color: rgba(190, 215, 235, .14); }
-  @keyframes hint { 0% { opacity: 0 } 15% { opacity: 1 } 80% { opacity: 1 } 100% { opacity: 0 } }
+  #ctl button, #sound button { font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .28em; text-transform: uppercase; color: rgba(205, 225, 240, .85); background: rgba(8, 12, 18, .55); border: 1px solid rgba(190, 215, 235, .3); padding: 9px 12px; cursor: pointer; }
+  #ctl button.off, #sound button.off { color: rgba(190, 215, 235, .4); border-color: rgba(190, 215, 235, .14); }
+  #sound button:hover, #sound button:focus-visible, #ctl button:hover { border-color: rgba(205, 225, 240, .75); outline: none; }
 </style>
 </head>
 <body>
@@ -42,20 +41,14 @@
 <div id="intro">
   <div>
     <h1>Tears in Rain</h1>
-    <p>an endless flight &middot; nothing to steer</p>
-    <dl>
-      <dt>1</dt><dd>director's cut</dd>
-      <dt>2 &ndash; 7</dt><dd>chase &middot; cockpit &middot; low &middot; high &middot; overhead &middot; trackside</dd>
-      <dt>M</dt><dd>music on / off</dd>
-      <dt>S</dt><dd>sound effects on / off</dd>
-      <dt>F</dt><dd>fullscreen</dd>
-    </dl>
     <button class="go" id="go" autofocus>Enter <span>&crarr;</span></button>
+    <div id="sound"><button class="music"></button><button class="fx"></button></div>
   </div>
   <div id="band"><div id="reel"></div></div>
 </div>
-<div id="ctl"><button id="bMusic"></button><button id="bFx"></button></div>
+<div id="ctl"><button class="music"></button><button class="fx"></button></div>
 <div id="view"></div>
+<div id="hint"><span><b>1</b>auto</span><span><b>2&ndash;7</b>views</span><span><b>M</b>music</span><span><b>S</b>effects</span><span><b>F</b>fullscreen</span></div>
 <pre id="err"></pre>
 <script type="module" src="/src/main.js"></script>
 </body>
