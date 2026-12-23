@@ -15,6 +15,7 @@ import { Governor, LEVELS, pixelRatio } from './quality.js';
 import { Barges } from './barges.js';
 import { Skylands, warmDome } from './skyland.js';
 import { createAudio } from './audio.js';
+import { Pilot, secret, OVER, CEILING } from './pilot.js';
 
 const errBox = document.getElementById('err');
 const showErr = (m) => { errBox.style.display = 'block'; errBox.textContent += m + '\n'; };
@@ -203,6 +204,32 @@ function updateEnv(pos) {
   renderer.render(scene, cubeCam.children[f]);
 }
 
+// ---------------------------------------------------------------- the secret: type "pilot" and fly it yourself
+const pilot = new Pilot(), spelled = secret();
+const dash = document.getElementById('dash'), dashV = document.getElementById('dash-v'), dashC = document.getElementById('dash-c'), flyHint = document.getElementById('flyhint');
+let flyT = 0, before = null;
+function fly(on) {
+  if (on === pilot.active) return;
+  pilot.active = on; pilot.release(); pilot.charge = 1; pilot.jolt = 0;
+  if (on) {
+    begin(); forget();
+    document.activeElement?.blur();
+    before = { manual, autoCam }; manual = 'chase'; autoCam = false;
+  } else ({ manual, autoCam } = before);
+  nextShot();
+  dash.classList.toggle('on', on); flyHint.classList.toggle('on', on);
+  clearTimeout(flyT);
+  if (on) flyT = setTimeout(() => flyHint.classList.remove('on'), 9000);
+}
+addEventListener('keydown', (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) { pilot.release(); return; }
+  if (pilot.active && pilot.key(e.code, true)) { e.preventDefault(); return; }
+  if (pilot.active && e.key === 'Escape') fly(false);
+  else if (!e.repeat && spelled(e.key)) fly(!pilot.active);
+});
+addEventListener('keyup', (e) => { if (pilot.key(e.code, false) && pilot.active) e.preventDefault(); });
+addEventListener('blur', () => pilot.release());
+
 // ---------------------------------------------------------------- audio
 const audio = createAudio();
 // start screen: the flight is already running behind it; the first click or key starts the sound
@@ -254,6 +281,7 @@ document.getElementById('sound')?.addEventListener('touchstart', (e) => e.stopPr
 addEventListener('pointermove', showCtl, { passive: true });
 ['pointerdown', 'touchstart'].forEach((e) => addEventListener(e, begin, { passive: true }));
 addEventListener('keydown', (e) => {
+  if (e.defaultPrevented) return;   // the pilot has it
   const k = e.key.toLowerCase();
   const onToggle = e.target.closest?.('#sound');
   if (!started) { if ((k === 'enter' || k === ' ') && !onToggle || '1234567'.includes(k)) begin(); else if (k !== 'm' && k !== 's') return; }
@@ -344,7 +372,7 @@ function updateCamera(dt) {
     const back = 12.5 + 3.5 * boostC + 2 * sp;
     track.frame(S - back, Fc);
     track.frame(S + 34, Fa);
-    camera.position.copy(Fc.pos).addScaledVector(Fc.right, camLat).addScaledVector(Fc.up, 4.0 - 0.5 * boostC);
+    camera.position.copy(Fc.pos).addScaledVector(Fc.right, camLat).addScaledVector(Fc.up, 4.0 - 0.5 * boostC + 0.75 * pilot.lift);
     _v.copy(Fa.pos).addScaledVector(Fa.right, hero.lat * 0.35).addScaledVector(Fa.up, 1.6);
     _v2.copy(shipPos).lerp(_v, 0.72);
     camRoll = shot.cut ? Fc.roll : damp(camRoll, Fc.roll + hero.roll * 0.3, 4, dt);
@@ -400,7 +428,7 @@ function updateCamera(dt) {
   }
 
   // engine shake: fine and fast, heavier under boostC
-  const sh = (0.012 + 0.03 * sp + 0.11 * boostC) * (shot.mode === 'flyby' ? 0.3 : 1);
+  const sh = (0.012 + 0.03 * sp + 0.11 * boostC + 0.5 * pilot.jolt) * (shot.mode === 'flyby' ? 0.3 : 1);
   camera.position.x += (noise1(time * 23, 1) * sh);
   camera.position.y += (noise1(time * 27, 2) * sh);
   camera.rotateZ(noise1(time * 9, 3) * sh * 0.05);
@@ -444,18 +472,25 @@ function placeShip(ship, s, lat, h, roll, pitch, yaw) {
   ship.spray.visible = ship.group.visible;
 }
 
+function thump(k, side) {
+  k = clamp(k, 0.15, 1);
+  pilot.jolt = Math.max(pilot.jolt, k);
+  audio.pass('wall', side, k); audio.whoosh(k * 0.6);
+}
+
 function updateFlight(dt) {
   track.frame(S, F);
   // throttle: breathes with the road, gravity helps on the dives
   const target = 118 + 20 * noise1(S / 800, SEED + 77) - 70 * Math.sin(F.pitch) - 420 * Math.abs(F.curv) * 8 + 58 * boost;
-  speed = damp(speed, target, 0.7, dt);
+  if (pilot.active) boost = pilot.burn(dt, boost);
+  speed = pilot.active ? pilot.throttle(dt, speed, F.pitch, boost) : damp(speed, target, 0.7, dt);
   S += speed * dt;
   boost = Math.max(0, boost - dt / 2.6);
 
   // pads: steer for them, then get kicked
   let padLane = null;
   for (const p of track.pads) {
-    if (p.s > S - 4 && p.s < S + 240) { padLane = p.lane; if (p.s < S + 4 && !p.hit) { p.hit = true; boost = 1; audio.whoosh(1); } break; }
+    if (p.s > S - 4 && p.s < S + 240) { padLane = p.lane; if (p.s < S + 4 && !p.hit && (!pilot.active || (Math.abs(hero.lat - p.lane) < 4.2 && hero.h < 3.2))) { p.hit = true; boost = 1; pilot.charge = 1; audio.whoosh(1); } break; }
   }
   for (const g of track.gantries) if (g.s > gantryMark && g.s <= S) audio.whoosh(g.type === 1 ? 0.5 : 0.8);
   gantryMark = S;
@@ -481,14 +516,23 @@ function updateFlight(dt) {
   const cAhead = track.at(S + 45).curv;
   let line = padLane ?? clamp(cAhead * 620, -5.6, 5.6) + 1.6 * noise1(time * 0.17, 5);
   // everybody picks their line and pace together
-  traffic.step(dt, time, line, (off) => track.at(Math.max(S + off, 8)).curv);
+  const bend = (off) => track.at(Math.max(S + off, 8)).curv;
+  if (pilot.active) {
+    const wall = pilot.steer(dt, hero, speed, F.curv);
+    if (wall > 2) { speed *= 1 - 0.018 * wall; thump(wall / 12, Math.sign(hero.lat)); }
+    traffic.step(dt, time, line, bend, speed);
+    const c = traffic.crash;
+    if (c) { if (c.nose) speed = Math.max(30, speed - c.nose - 5); if (c.k > 0.5) thump(c.k / 8, c.side); }
+  } else { pilot.lift = damp(pilot.lift, 0, 5, dt); pilot.jolt = damp(pilot.jolt, 0, 5, dt); traffic.step(dt, time, line, bend); }
 
   // hover: a soft spring, so crests float and compressions squat
   const dp = (track.at(S + 3).pitch - track.at(S - 3).pitch) / 6;
   const bob = 0.07 * Math.sin(time * 2.1) + 0.03 * Math.sin(time * 5.3);
-  const ha = -34 * (hero.h - 1.5 - bob) - 7.5 * hero.hV - speed * speed * dp;
+  const ha = -34 * (hero.h - 1.5 - pilot.lift - bob) - 7.5 * hero.hV - speed * speed * dp;
   hero.hV += ha * dt;
-  hero.h = clamp(hero.h + hero.hV * dt, 0.75, 5.5);
+  const low = pilot.active && traffic.over() ? OVER + 0.05 : 0.75;
+  hero.h = clamp(hero.h + hero.hV * dt, low, pilot.active ? CEILING : 5.5);
+  if ((hero.h === low && hero.hV < 0) || (pilot.active && hero.h === CEILING && hero.hV > 0)) hero.hV = 0;
 
   const rollT = clamp(F.curv * 46, -0.5, 0.5) + clamp(hero.latV * 0.045, -0.3, 0.3);
   hero.roll = damp(hero.roll, rollT, 5, dt);
@@ -603,6 +647,8 @@ nextShot();
 shot.mode = manual || 'chase';
 shot.dur = 14;
 
+if (Q.has('play')) fly(true);
+
 let last = performance.now(), frameMs = 16;
 const RAIN_ALL = rain.geometry.attributes.position.count;
 function applyQuality() {
@@ -682,6 +728,12 @@ function frame(now) {
   swell = damp(swell, sw, 0.8, dt);
   audio.update(dt, { speed: clamp((speed - 70) / 130, 0, 1), boost, tunnel: tunnelAmt, rain: rainAmt, mood: 0.5 + 0.5 * noise1(S / 5200, SEED + 91), density: track.densityAt(S), clear: clearAmt, swell });
 
+  if (pilot.active) {
+    const kmh = String(Math.round(speed * 3.6));
+    if (dashV.textContent !== kmh) dashV.textContent = kmh;
+    dashC.style.transform = `scaleX(${pilot.charge.toFixed(3)})`;
+  }
+
   // keep it fluid: shed detail before shedding frames
   if (!Q.has('q') && document.visibilityState === 'visible' && governor.tick(raw)) { applyQuality(); store.set('tears.quality', governor.level); }
 }
@@ -694,7 +746,7 @@ renderer.compile(warm, camera, scene);
 renderer.compile(scene, camera);
 renderer.setRenderTarget(null);
 window.__audio = audio;
-window.__dbg = { traffic, RIVALS, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, warm, G };
+window.__dbg = { pilot, traffic, RIVALS, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, warm, G };
 window.__cam = camera;
 window.__shot = shot;
 window.__lm = () => ({ all: track.landmarks.map((l) => [Math.round(l.s), l.type, !!l.done, !!l.tun]), live: landmarks.live.map((l) => [Math.round(l.s), l.g.children.length]) });

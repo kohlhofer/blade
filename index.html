@@ -8,11 +8,16 @@
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
   canvas { display: block; width: 100vw; height: 100vh; }
   #err { display: none; position: fixed; inset: 0 auto auto 0; max-width: 90vw; max-height: 60vh; overflow: auto; margin: 0; padding: 10px; font: 11px/1.4 Menlo, monospace; color: #f66; background: rgba(0,0,0,.85); white-space: pre-wrap; z-index: 9; }
-  #hint { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: 92vw; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 26px; font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .24em; text-transform: uppercase; color: rgba(190, 215, 235, .5); opacity: 0; transition: opacity 1.8s ease; pointer-events: none; }
-  #hint.on { opacity: 1; }
-  #hint b { font-weight: 600; color: rgba(255, 190, 100, .8); margin-right: 5px; }
+  #hint, #flyhint { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); width: max-content; max-width: 92vw; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 26px; font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .24em; text-transform: uppercase; color: rgba(190, 215, 235, .5); opacity: 0; transition: opacity 1.8s ease; pointer-events: none; }
+  #hint.on, #flyhint.on { opacity: 1; }
+  #hint b, #flyhint b { font-weight: 600; color: rgba(255, 190, 100, .8); margin-right: 5px; }
   #view { position: fixed; left: 22px; bottom: 18px; font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .32em; text-transform: uppercase; color: rgba(190, 215, 235, .6); opacity: 0; transition: opacity .6s; pointer-events: none; }
   #view.on { opacity: 1; transition: opacity .1s; }
+  #dash { position: fixed; left: 22px; bottom: 42px; font: 500 10px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .28em; text-transform: uppercase; color: rgba(190, 215, 235, .6); opacity: 0; transition: opacity .6s; pointer-events: none; }
+  #dash.on { opacity: 1; }
+  #dash-v { font-size: 26px; font-weight: 300; letter-spacing: .08em; font-variant-numeric: tabular-nums; color: rgba(223, 238, 250, .9); margin-right: 6px; }
+  #dash i { display: block; width: 120px; height: 2px; margin-top: 10px; background: rgba(190, 215, 235, .18); }
+  #dash-c { display: block; height: 100%; background: #ffb347; transform-origin: left; }
   body.mouse { cursor: default; }
   #intro { position: fixed; inset: 0; display: grid; place-items: center; background: radial-gradient(ellipse at center, rgba(2,4,8,.55), rgba(0,0,0,.9)); color: rgba(205, 225, 240, .86); font: 500 11px/1.9 "Helvetica Neue", Arial, sans-serif; letter-spacing: .3em; text-transform: uppercase; text-align: center; cursor: pointer; transition: opacity 1.4s; z-index: 5; }
   #intro.gone { opacity: 0; pointer-events: none; }
@@ -49,6 +54,8 @@
 <div id="ctl"><button class="music"></button><button class="fx"></button></div>
 <div id="view"></div>
 <div id="hint"><span><b>1</b>auto</span><span><b>2&ndash;7</b>views</span><span><b>M</b>music</span><span><b>S</b>effects</span><span><b>F</b>fullscreen</span></div>
+<div id="flyhint"><span><b>&larr; &rarr;</b>steer</span><span><b>&uarr; &darr;</b>throttle, brake</span><span><b>Space</b>climb</span><span><b>Shift</b>boost</span><span><b>Esc</b>autopilot</span></div>
+<div id="dash"><span id="dash-v">0</span>km/h<i><span id="dash-c"></span></i></div>
 <pre id="err"></pre>
 <script type="module" src="/src/main.js"></script>
 </body>
