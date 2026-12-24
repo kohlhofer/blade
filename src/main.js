@@ -14,6 +14,7 @@ import { Traffic, SIZES } from './traffic.js';
 import { Governor, LEVELS, pixelRatio } from './quality.js';
 import { Barges } from './barges.js';
 import { Skylands, warmDome } from './skyland.js';
+import { warmVapour } from './vapour.js';
 import { createAudio } from './audio.js';
 import { Pilot, secret, OVER, CEILING } from './pilot.js';
 
@@ -740,7 +741,7 @@ function frame(now) {
 // compile everything that will turn up later now, so that nothing stalls the flight when it does. The scene
 // kept in `warm` is never drawn; holding it holds the programs.
 const warm = new THREE.Group();
-warm.add(...landmarks.warm(), ...barges.warm(), warmDome());
+warm.add(...landmarks.warm(), ...barges.warm(), warmDome(), warmVapour());
 renderer.setRenderTarget(post.rt);
 renderer.compile(warm, camera, scene);
 renderer.compile(scene, camera);

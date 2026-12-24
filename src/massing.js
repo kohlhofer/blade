@@ -77,7 +77,7 @@ export const shapeGeometry = (g) => (prims[g] ??= make[g]());
 // ---------------------------------------------------------------- the kit
 const UP = new THREE.Vector3(0, 1, 0), _d = new THREE.Vector3();
 export class Mass {
-  constructor(rnd, style, lit) { this.r = rnd; this.style = style; this.lit = lit; this.parts = []; }
+  constructor(rnd, style, lit) { this.r = rnd; this.style = style; this.lit = lit; this.parts = []; this.vents = []; }
   add(x, y, z, w, h, d, o = {}) {
     const p = { g: 'box', x, y, z, w, h, d, taper: 1, style: this.style, lit: this.lit, ...o };
     this.parts.push(p);
@@ -87,6 +87,8 @@ export class Mass {
   raw(x, y, z, w, h, d, o) { return this.add(x, y, z, w, h, d, { style: STYLE.blank, lit: 0, ...o }); }
   cyl(x, y, z, r, h, o) { return this.raw(x, y, z, r * 2, h, r * 2, { g: 'cyl', ...o }); }
   lamp(x, y, z, w, h, d, col, o) { return this.raw(x, y, z, w, h, d, { style: STYLE.light, col, ...o }); }
+  // somewhere steam may come out
+  vent(x, y, z) { this.vents.push({ x, y, z }); }
   // a strut from a to b
   beam(a, b, t, o) {
     _d.set(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
@@ -108,7 +110,7 @@ export function roofKit(M, x, y, z, w, d, level = 2) {
     const s = Math.min(iw, id) * 0.34;
     if (t < 0.34) {        // chillers with their fans
       const cw = s * (1.2 + r() * 0.6);
-      M.raw(px, y + 0.6, pz, cw, 2.6, s);
+      M.raw(px, y + 0.6, pz, cw, 2.6, s); M.vent(px + 0.25 * cw, y + 3.6, pz);
       if (level > 1) for (const o of [-0.25, 0.25]) M.cyl(px + o * cw, y + 3.2, pz, s * 0.2, 0.7);
     } else if (t < 0.56) { // a water tank up on legs
       const tr = Math.min(s * 0.5, 2.6);
@@ -121,7 +123,7 @@ export function roofKit(M, x, y, z, w, d, level = 2) {
       M.cyl(px, y, pz, 0.5, 2.6);
       M.raw(px, y + 2.6, pz, s, s * 0.4, s, { g: 'dome', q: new THREE.Quaternion().setFromEuler(new THREE.Euler(2.2, r() * 6.28, 0, 'YXZ')) });
     } else {               // duct running off and down
-      M.raw(px, y + 0.8, pz, s * 2.2, 1.5, 1.5); M.raw(px + s, y, pz, 1.7, 3.2, 1.7);
+      M.raw(px, y + 0.8, pz, s * 2.2, 1.5, 1.5); M.raw(px + s, y, pz, 1.7, 3.2, 1.7); M.vent(px + s, y + 3, pz);
     }
   }
   if (r() < 0.5) mast(M, x + (r() - 0.5) * iw, y, z + (r() - 0.5) * id, 10 + r() * 20, level);
@@ -190,7 +192,7 @@ const KINDS = {
     // ribs leaning up each corner
     if (near || mega) for (const sx of [-1, 1]) for (const sz of [-1, 1]) M.beam([sx * w * 0.49, 0, sz * d * 0.49], [sx * w * tp * 0.49, b + 5, sz * d * tp * 0.49], w * 0.07);
     if (mega) for (const sx of [-1, 1]) M.add(sx * w * 0.3, 0, 0, w * 0.16, h * 0.55, d * 1.04, { taper: 0.62, style: STYLE.slit, lit: M.lit * 0.4 });
-    M.lamp(0, h, 0, w * tp * 0.5, 0.8, d * tp * 0.5, WARM);
+    M.lamp(0, h, 0, w * tp * 0.5, 0.8, d * tp * 0.5, WARM); M.vent(0, h + 0.8, 0);
     return { top: h + 1 };
   },
   // the plain heavy block: one late setback, plant and tanks on the roof
@@ -218,6 +220,7 @@ const KINDS = {
     }
     const tw = w * 0.32;
     M.raw(sx * (w - tw) / 2, h, 0, tw * 0.7, 9, d * 0.34, { g: 'shed', ry: -sx * Math.PI / 2 });
+    M.cyl(sx * (w - tw) / 2, h, -d * 0.32, 1.2, 3); M.vent(sx * (w - tw) / 2, h + 3, -d * 0.32);
     mast(M, sx * (w / 2 - 3), h, d * 0.3, 22, near ? 2 : 1);
     return { top: h + 22, sign: first, flat: first };
   },
@@ -341,6 +344,7 @@ const KINDS = {
     M.raw(w * 0.12, h, d * 0.1, w * 0.5, 2.4, d * 0.42);
     for (const s of [-1, 1]) { M.raw(s * (w / 2 - 0.3), h, 0, 0.6, 1.4, d); M.raw(0, h, s * (d / 2 - 0.3), w - 1.2, 1.4, 0.6); }
     for (let k = 0; k < 3; k++) M.cyl(w * (0.02 + k * 0.1), h + 2.4, d * 0.1, w * 0.04, 0.8);
+    M.vent(w * 0.12, h + 3, d * 0.1);
     M.cyl(-w * 0.3, h, d * (0.3 - r() * 0.6), w * 0.09, 4.6);
     M.lamp(w * 0.12, h + 1.4, d * 0.1 + d * 0.21 + 0.15, w * 0.3, 0.3, 0.2, WARM);
     return { top: h + 6 };
@@ -354,7 +358,11 @@ export const chooseKind = (u) => MIX[Math.floor(u * MIX.length) % MIX.length];
 export function buildMass(kind, { w, d, h, rnd, style, lit, near = false, mega = false }) {
   const M = new Mass(rnd, style, lit);
   const out = KINDS[kind](M, w, d, h, near, mega);
-  return { M, parts: M.parts, sign: 0, flat: 0, ...out };
+  if (!M.vents.length && out.flat) {   // nothing on top: a cowl on the shoulder, clear of the tower
+    const s = (w * 7.3) % 1 < 0.5 ? -1 : 1, x = s * w * (kind === 'sisters' ? 0.2 : 0.42), z = d * 0.42;
+    M.cyl(x, out.flat, z, 1.1, 3); M.vent(x, out.flat + 3, z);
+  }
+  return { M, parts: M.parts, vents: M.vents, sign: 0, flat: 0, ...out };
 }
 
 // Relief for the walls you pass close to: pilasters, string courses, balconies, risers, plant.

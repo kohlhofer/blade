@@ -10,6 +10,7 @@ import { BARGES, ENGINES, bargeGeometry, engineGeometry, engineLean, sail } from
 import { cloudBanks } from '../src/far.js';
 import { buildIsland, THEMES } from '../src/skyland.js';
 import { flareStack } from '../src/stacks.js';
+import { working, buildPlumes } from '../src/vapour.js';
 import { CAMPAIGNS, HOUSE_TILES, NEON_H, NEON_V, campaign } from '../src/house.js';
 import { G, REACH, farTwin } from '../src/glsl.js';
 import { CITY_CHUNK } from '../src/city.js';
@@ -135,6 +136,22 @@ test('a fire burns at the top of its own stack', () => {
   const M = new Mass(mulberry(3), 0, 0), f = flareStack(M, 10, -50, 20, 7, 300);
   assert.ok(M.parts.every((p) => [p.x, p.y, p.z, p.w, p.h, p.d].every(Number.isFinite)));
   assert.ok(f.x === 10 && f.z === 20 && Math.abs(f.y - 250) < 5);
+});
+
+test('steam leaves from a roof, here and there', () => {
+  let live = 0, smoke = 0;
+  const N = 4000, r = mulberry(8);
+  for (let k = 0; k < N; k++) {
+    const w = 24 + r() * 28, d = 24 + r() * 28, h = 40 + r() * 400, b = buildMass(chooseKind(r()), { w, d, h, rnd: mulberry(k), style: 0, lit: 0.2, near: k % 2 === 0 });
+    for (const v of b.vents) assert.ok(b.parts.some((p) => !p.q && Math.abs(p.x - v.x) <= p.w / 2 && Math.abs(p.z - v.z) <= p.d / 2 && Math.abs(p.y + p.h - v.y) < 1.5), 'something stands under every vent');
+    const on = working(b.vents, r(), r(), 0);
+    if (on.length) live++;
+    for (const p of on) { smoke += p.smoke; assert.ok(p.size > 20 && p.size < 140 && b.vents.some((v) => v.x === p.x && v.y === p.y)); }
+  }
+  assert.ok(live > N * 0.1 && live < N * 0.25 && smoke > 40, `${live} of ${N}, ${smoke} smoking`);
+  assert.deepEqual(working([], 0, 0.5, 1), []);
+  const g = buildPlumes([{ x: 0, y: 9, z: 5, size: 30, seed: 0.1, smoke: 0 }, { x: 0, y: 9, z: -50, size: 30, seed: 0.2, smoke: 1, col: [1, 0, 0] }]).geometry;
+  assert.ok(finite(g) && g.instanceCount === 2 && g.attributes.aVent.array[2] === -50, 'the far one is drawn first');
 });
 
 test('cloud banks gather only around what comes through the deck', () => {

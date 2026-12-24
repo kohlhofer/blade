@@ -5,6 +5,7 @@ import { G, COMMON } from './glsl.js';
 import { hashI, noise2, mulberry, clamp, pick } from './util.js';
 import { shapeGeometry, buildMass, dressWalls, chooseKind, STYLE } from './massing.js';
 import { campaign } from './house.js';
+import { working, buildPlumes } from './vapour.js';
 import { FLYERS, flyerGeometry } from './bodies.js';
 import { buildSigns, buildAds, buildHalos, tileRect, V_TILES, H_TILES, FIG_TILES, LOGO_TILES } from './signs.js';
 
@@ -286,7 +287,7 @@ export class City {
     const dens = track.densityAt(sMid);
     const halos = [], lights = [], blocks = [];
     const rnd = mulberry(hashI(c, seed, 77) * 4294967296);
-    const B = [], signs = [], pts = [], ads = [], joins = [], fly = Array.from({ length: FLYERS }, () => []);
+    const B = [], signs = [], pts = [], ads = [], joins = [], plumes = [], fly = Array.from({ length: FLYERS }, () => []);
     const WHITE = new THREE.Color(0.85, 0.92, 1), INK = new THREE.Color(0.02, 0.03, 0.05);
     const neon = () => P.neon[Math.floor(rnd() * P.neon.length) % P.neon.length];
 
@@ -345,6 +346,8 @@ export class City {
           if (near && bld.flat > 30) dressWalls(bld.M, w, d, bld.flat, -side, taken);
           for (const p of bld.parts) { p.x += X; p.z += Z; p.seed ??= bs; if (!p.col) p.wash = wash; B.push(p); }
           for (const p of bld.parts) if (!p.q && p.w >= 12 && p.h >= 20 && p.d >= 5) blocks.push(ox + p.x - p.w * 0.46, oz + p.z - p.d * 0.46, ox + p.x + p.w * 0.46, oz + p.z + p.d * 0.46, p.y, p.y + p.h);
+          // steam, most of it off the roofs at eye level: not from right under the road, where it would come up through the deck
+          if (perp < 420 && (!under || (!berth && perp > 24))) for (const v of working(bld.vents, hashI(ix, iz, seed + 20), hashI(ix, iz, seed + 21), clamp(1 - (perp - need) / 260, 0, 1) * clamp(1.5 - Math.abs(bld.vents[0]?.y - ty - 15) / 70, 0, 1), mega && !under)) plumes.push({ ...v, x: v.x + X, z: v.z + Z, col: wash?.col });
           if (!under && bld.flat > 60 && perp > need) joins.push({ iz, ix, side, x: X, z: Z, w, d, top: bld.flat });
         };
         if (top > 170 && !under) pts.push(X, top + 2, Z, 0, 0, 7, 1 + bs * 2, 1, 0.08, 0.04);
@@ -479,6 +482,7 @@ export class City {
       fm.frustumCulled = false;
       group.add(fm);
     });
+    if (plumes.length) group.add(buildPlumes(plumes));
     if (signs.length) group.add(buildSigns(signs));
     if (ads.length) group.add(buildAds(ads));
     if (halos.length) group.add(buildHalos(halos));
