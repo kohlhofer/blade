@@ -16,6 +16,7 @@ import { Barges } from './barges.js';
 import { Skylands, warmDome } from './skyland.js';
 import { warmVapour } from './vapour.js';
 import { createAudio } from './audio.js';
+import { Places } from './places.js';
 import { Pilot, secret, OVER, CEILING } from './pilot.js';
 
 const errBox = document.getElementById('err');
@@ -240,7 +241,7 @@ addEventListener('keyup', (e) => { if (pilot.key(e.code, false) && pilot.active)
 addEventListener('blur', () => pilot.release());
 
 // ---------------------------------------------------------------- audio
-const audio = createAudio();
+const audio = createAudio(), places = new Places(track, SEED % 65536);
 // start screen: the flight is already running behind it; the first click or key starts the sound
 const intro = document.getElementById('intro'), ctl = document.getElementById('ctl');
 const musicBtns = document.querySelectorAll('.music'), fxBtns = document.querySelectorAll('.fx'), hint = document.getElementById('hint');
@@ -500,20 +501,21 @@ function updateFlight(dt) {
   for (const p of track.pads) {
     if (p.s > S - 4 && p.s < S + 240) { padLane = p.lane; if (p.s < S + 4 && !p.hit && (!pilot.active || (Math.abs(hero.lat - p.lane) < 4.2 && hero.h < 3.2))) { p.hit = true; boost = 1; pilot.charge = 1; audio.whoosh(1); } break; }
   }
-  for (const g of track.gantries) if (g.s > gantryMark && g.s <= S) audio.whoosh(g.type === 1 ? 0.5 : 0.8);
+  const under = 1 - clearAmt;   // none of it is heard above the cloud
+  for (const g of track.gantries) if (g.s > gantryMark && g.s <= S) audio.whoosh((g.type === 1 ? 0.5 : 0.8) * under);
   gantryMark = S;
   // subtle pass-bys: tower faces and lit boards close to the road, holograms, tunnel mouths
   if (tunnelAmt < 0.4) for (const e of city.passes) if (!e.hit && e.z > shipPos.z) {
     e.hit = true;
     if (e.z < shipPos.z + 40) {
-      audio.pass(e.kind, e.side, e.k);
+      audio.pass(e.kind, e.side, e.k * under);
       // now and then a board is talking, or singing its product
-      if (e.kind === 'sign' && time > nextVoice) { nextVoice = time + 7 + rnd() * 16; if (rnd() < 0.5) audio.jingle?.(e.side, e.k); else audio.pa?.(e.side, Math.max(e.k, 0.85)); }
+      if (e.kind === 'sign' && time > nextVoice && under > 0.9) { nextVoice = time + 30 + rnd() * 40; if (rnd() < 0.5) audio.jingle?.(e.side, e.k); else audio.pa?.(e.side, Math.max(e.k, 0.85)); }
     }
   }
-  for (const st of track.structs) if (!st.heard && st.s <= S) { st.heard = true; if (st.s > S - 40) audio.pass('wall', st.side, 1); }
+  for (const st of track.structs) if (!st.heard && st.s <= S) { st.heard = true; if (st.s > S - 40) audio.pass('wall', st.side, under); }
   if (city.passes.length > 600) city.passes = city.passes.filter((e) => !e.hit);
-  for (const l of track.landmarks) if (!l.heard && l.s <= S) { l.heard = true; if (l.s > S - 40 && l.type !== 4 && l.type !== 5) audio.pass('holo', 0, 1); }
+  for (const l of track.landmarks) if (!l.heard && l.s <= S) { l.heard = true; if (l.s > S - 40 && l.type !== 4 && l.type !== 5) audio.pass('holo', 0, under); }
   const inTun = F.tun > 0.5;
   if (inTun !== wasTun) { wasTun = inTun; audio.pass('portal', 0, 1); }
   const hr = hauler.rel();
@@ -734,7 +736,7 @@ function frame(now) {
   let sw = 0;
   for (const l of landmarks.live) if (l.light) sw = Math.max(sw, smooth(520, 140, l.s - S) * smooth(-90, -10, l.s - S));
   swell = damp(swell, sw, 0.8, dt);
-  audio.update(dt, { speed: clamp((speed - 70) / 130, 0, 1), boost, tunnel: tunnelAmt, rain: rainAmt, mood: 0.5 + 0.5 * noise1(S / 5200, SEED + 91), density: track.densityAt(S), clear: clearAmt, swell });
+  audio.update(dt, { speed: clamp((speed - 70) / 130, 0, 1), boost, tunnel: tunnelAmt, rain: rainAmt, mood: 0.5 + 0.5 * noise1(S / 5200, SEED + 91), density: track.densityAt(S), clear: clearAmt, swell, places: audio.running ? places.hear(S, shipPos, F.fwd, speed, tunnelAmt) : [] });
 
   if (pilot.active) {
     const kmh = String(Math.round(speed * 3.6));

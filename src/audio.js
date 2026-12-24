@@ -1,9 +1,15 @@
 // Generative soundtrack: slow synth-brass harmony, a lonely lead, deep bass,
 // rain, engine, thunder. Everything is synthesised live and never repeats.
 
+import { RATE } from './citysounds.js';
+
 const LOOKAHEAD = 0.5; // s of music scheduled ahead of the audio clock
 const CONTROL_INTERVAL = 0.05; // s between parameter updates
 const MASTER_LEVEL = 1.25;
+const PLACE_LEVEL = 0.75; // the sounds that stand along the road: the rain and the hum come first
+const CALL_LEVEL = 1.25; // the minaret, which is let in clear
+const CABIN = 750; // Hz: what gets in through the body of the car
+const BED_LEVEL = 0.16; // the hum of the whole city beneath them
 
 const clamp01 = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 const clampOr = (v, fallback) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback);
@@ -1016,6 +1022,60 @@ function createEngine(ctx) {
 
   /* ---------- live controls ---------- */
 
+  /* ---------- what stands along the road ---------- */
+
+  // The loops are worked out off to one side, so that the flight never waits for them; each joins in when it is ready.
+  const loops = new Map();
+  try {
+    const worker = new Worker(new URL('./soundworker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = ({ data: { kind, data } }) => {
+      const buffer = ctx.createBuffer(1, data.length, RATE);
+      buffer.copyToChannel(data, 0);
+      loops.set(kind, buffer);
+      if (kind === 'bed') [[-0.8, 0, 1], [0.8, 0.47, 0.97]].forEach(([side, from, rate]) => noise(buffer, panner(side, bedGain), rate).start(0, from * buffer.duration));
+    };
+    worker.onerror = () => console.warn('City sounds unavailable.');
+  } catch { /* the city is only quieter for it */ }
+  const cabin = (output) => filter('lowpass', CABIN, 0.5, output);
+  const cityBus = { dry: gain(PLACE_LEVEL, cabin(master)), wet: gain(PLACE_LEVEL * 0.5, cabin(reverb)) };
+  const callBus = { dry: gain(CALL_LEVEL, master), wet: gain(CALL_LEVEL * 0.5, reverb) };
+  const bedGain = gain(0, master);
+  const heard = new Map();
+  let nextPlaces = 0;
+  function places(list) {
+    const now = ctx.currentTime;
+    if (now < nextPlaces) return;
+    nextPlaces = now + 0.025;
+    const seen = new Set();
+    for (const p of list) {
+      const buffer = loops.get(p.kind);
+      if (!buffer) continue;
+      seen.add(p.id);
+      let v = heard.get(p.id);
+      const fresh = !v;
+      if (fresh) {
+        const bus = p.kind === 'call' ? callBus : cityBus;
+        const pan = panner(p.pan, bus.dry), wet = gain(0, bus.wet), level = gain(0, pan, wet), tone = filter('lowpass', p.cut, 0.4, level), source = noise(buffer, tone, p.rate);
+        // whatever comes and goes in the loop is timed to happen as it goes by
+        const L = buffer.duration;
+        source.start(now, p.cue === undefined ? p.start * L : (((p.cue - p.eta) % L) + L) % L);
+        heard.set(p.id, v = { pan, wet, level, tone, source });
+      }
+      v.level.gain.setTargetAtTime(p.gain, now, fresh ? 0.06 : 0.03);
+      v.pan.pan.setTargetAtTime(p.pan, now, 0.03);
+      v.tone.frequency.setTargetAtTime(p.cut, now, 0.05);
+      v.source.playbackRate.setTargetAtTime(p.rate, now, 0.04);
+      v.wet.gain.setTargetAtTime(p.far, now, 0.08);
+    }
+    for (const [id, v] of heard) if (!seen.has(id)) {
+      heard.delete(id);
+      v.level.gain.cancelScheduledValues(now);
+      v.level.gain.setTargetAtTime(0, now, 0.08);
+      v.source.onended = () => Object.values(v).forEach((node) => node.disconnect());
+      v.source.stop(now + 0.6);
+    }
+  }
+
   let nextControl = 0;
   let nextWobble = 0;
   let wobble = 0.7;
@@ -1061,7 +1121,7 @@ function createEngine(ctx) {
     glide(thunderBus.gain, wet, 0.3);
     glide(thunderWet.gain, wet, 0.3);
     glide(airTone.frequency, 3000 + 1800 * gust, 1.5);
-    glide(airGain.gain, 0.16 * clear * (0.6 + 0.4 * wobble) * (1 - 0.8 * tunnel), 0.8);
+    glide(airGain.gain, 0.07 * clear * (0.6 + 0.4 * wobble) * (1 - 0.8 * tunnel), 0.8);
 
     const pitch = 40 + 34 * speed + 14 * boost;
     glide(engineLow.frequency, pitch, 0.4);
@@ -1071,7 +1131,7 @@ function createEngine(ctx) {
     glide(engineGain.gain, (0.035 + 0.05 * speed + 0.04 * boost) * (1 + 0.8 * tunnel), 0.3);
 
     glide(windTone.frequency, 350 + 1000 * speed + 1100 * boost, 0.4);
-    glide(windGain.gain, (0.16 * speed * speed + 0.08 * boost) * gust * (1 - 0.4 * tunnel), 0.4);
+    glide(windGain.gain, (0.16 * speed * speed + 0.08 * boost) * gust * (1 - 0.4 * tunnel) * (1 - 0.6 * clear), 0.4);
 
     const whine = 280 + 140 * speed + 620 * boost;
     glide(whineA.frequency, whine, 0.6);
@@ -1096,6 +1156,8 @@ function createEngine(ctx) {
     update(state) {
       const now = ctx.currentTime;
       control(now, state);
+      places(state.places);
+      glide(bedGain.gain, BED_LEVEL * (0.3 + 0.7 * state.density) * (1 - state.clear) * (1 - 0.9 * state.tunnel), 0.6);
       compose(now, state.mood);
     },
     thunder,
@@ -1163,6 +1225,7 @@ export function createAudio() {
         density: clampOr(s?.density, 1),
         clear: clampOr(s?.clear, 0),
         swell: clampOr(s?.swell, 0),
+        places: s?.places ?? [],
       });
     },
     thunder(strength) {
