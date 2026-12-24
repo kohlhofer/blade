@@ -284,15 +284,14 @@ function showCtl() {
 const fullscreen = () => { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen?.(); };
 musicBtns.forEach((b) => b.addEventListener('click', () => setMusic(!musicOn)));
 fxBtns.forEach((b) => b.addEventListener('click', () => setFx(!fxOn)));
-// choosing the sound is not yet setting off
-document.getElementById('sound')?.addEventListener('pointerdown', (e) => e.stopPropagation());
-document.getElementById('sound')?.addEventListener('touchstart', (e) => e.stopPropagation(), { passive: true });
+// choosing the sound is not yet setting off, nor is following a link
+for (const id of ['sound', 'credit']) for (const e of ['pointerdown', 'touchstart']) document.getElementById(id)?.addEventListener(e, (ev) => ev.stopPropagation(), { passive: true });
 addEventListener('pointermove', showCtl, { passive: true });
 ['pointerdown', 'touchstart'].forEach((e) => addEventListener(e, begin, { passive: true }));
 addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;   // the pilot has it
   const k = e.key.toLowerCase();
-  const onToggle = e.target.closest?.('#sound');
+  const onToggle = e.target.closest?.('#sound, #credit');
   if (!started) { if ((k === 'enter' || k === ' ') && !onToggle || '1234567'.includes(k)) begin(); else if (k !== 'm' && k !== 's') return; }
   if ('1234567msf'.includes(k)) forget();   // they know
   if (k === 'm') setMusic(!musicOn);
