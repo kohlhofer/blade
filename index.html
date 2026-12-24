@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Tears in Rain</title>
+<title>Above the Rain</title>
 <style>
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; }
   canvas { display: block; width: 100vw; height: 100vh; }
@@ -21,6 +21,7 @@
   #intro.gone { opacity: 0; pointer-events: none; }
   #intro h1 { margin: 0 0 6px; font: 300 clamp(26px, 5vw, 54px)/1.1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .42em; color: #dfeefa; text-shadow: 0 0 28px rgba(60, 190, 255, .55); }
   #intro h1 { margin-bottom: 46px; }
+  @media (max-width: 400px) { #intro h1 { font-size: 6vw; } }
   #sound { display: flex; justify-content: center; gap: 12px; margin: 34px auto 0; width: max-content; cursor: default; }
   #intro > div:first-child { padding-bottom: 150px; }
   #intro .go { font: 600 13px/1 "Helvetica Neue", Arial, sans-serif; letter-spacing: .5em; text-transform: uppercase; color: #05080c; background: #ffb347; border: 0; padding: 18px 34px 18px 40px; cursor: pointer; box-shadow: 0 0 34px rgba(255, 170, 60, .55), 0 0 0 1px rgba(255, 210, 150, .6) inset; animation: pulse 2.4s ease-in-out infinite; transition: background .2s, transform .2s; }
@@ -47,7 +48,7 @@
 <canvas id="c"></canvas>
 <div id="intro">
   <div>
-    <h1>Tears in Rain</h1>
+    <h1>Above the Rain</h1>
     <button class="go" id="go" autofocus>Enter <span>&crarr;</span></button>
     <div id="sound"><button class="music"></button><button class="fx"></button></div>
   </div>
