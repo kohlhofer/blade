@@ -513,7 +513,7 @@ void main(){
   float fl = .75 + .25 * vnoise(vec2(t * 7. - uTime * 22., vUv.x * 9.));
   float a = pow(clamp(1. - t, 0., 1.), 2.) * fl * pow(abs(dot(normalize(vN), normalize(vView))), 1.2);
   vec3 c = mix(vec3(.25, .65, 1.), vec3(1.), pow(clamp(1. - t * 3., 0., 1.), 2.));
-  gl_FragColor = vec4(c * a * 2.2 * exp(-length(vView) * uFogDensity * uAboveK * .5), 1.);
+  gl_FragColor = vec4(c * a * 2.2 * exp(-length(vView) * uFogDensity * uAboveK * .5) * through(length(vView)), 1.);
 }`;
 const steamVert = /* glsl */ `
 uniform float uTime;
@@ -540,7 +540,7 @@ void main(){
   vec3 lit = uFogGlow * 1.5 + vec3(.02, .022, .028) + spill(vView, -worldDir(vView)) * 2.2 + lampLight(vView, -worldDir(vView)) * .35;
   lit += uFlash * vec3(.5, .6, .9) * .6;
   float d = length(vView);
-  gl_FragColor = vec4(lit * a * .85 * exp(-d * uFogDensity * .8) * smoothstep(2., 14., d), 1.);
+  gl_FragColor = vec4(lit * a * .85 * exp(-d * uFogDensity * .8) * through(d) * smoothstep(2., 14., d), 1.);
 }`;
 
 export function makeTrackMaterials(shipU) {

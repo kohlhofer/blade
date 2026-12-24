@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { G, CLOUD_TOP } from './glsl.js';
-import { Megas, makeCloudSea } from './far.js';
+import { G, CLOUD_TOP, cloudAt } from './glsl.js';
+import { Megas, makeCloudSea, makeBillows, makeWisps } from './far.js';
 import { clamp, lerp, smooth, damp, hashI, noise1, mulberry } from './util.js';
 import { Track, newFrame, buildTrackChunk, makeTrackMaterials, disposeGroup, CHUNK } from './track.js';
 import { City, CITY_CHUNK } from './city.js';
@@ -100,11 +100,17 @@ function applyAtmosphere(s, dt) {
   G.uFogGlow.value.multiplyScalar((1 - 0.7 * alt) * (0.55 + 0.45 * track.densityAt(s)));
   const dens = (0.0024 + 0.0014 * (0.5 + 0.5 * noise1(s / 3100, SEED + 31))) * (1 + 1.5 * W.bank) * (0.82 + 0.25 * W.rain) * (1 + 2.2 * alt);
   G.uFogDensity.value = dens;
-  clearAmt = smooth(CLOUD_TOP + 10, CLOUD_TOP + 120, camY);
+  const span = track.climbSpan(s), { mist, deck, clear } = cloudAt(camY, s < (span.a + span.R + span.b) / 2);
+  clearAmt = clear;
   G.uClear.value = clearAmt;
-  G.uAboveK.value = Math.exp(Math.log(0.012) * smooth(CLOUD_TOP - 5, CLOUD_TOP + 120, camY));
+  G.uAboveK.value = Math.exp(Math.log(0.012) * Math.max(clear, smooth(CLOUD_TOP - 5, CLOUD_TOP + 120, camY)));
   G.uRain.value = damp(G.uRain.value, W.rain * (1 - clearAmt), 0.6, dt);
-  cloudSea.visible = camY > CLOUD_TOP - 60;
+  G.uMistK.value = smooth(0, 0.75, mist);
+  G.uMist.value = 0.021 * mist * mist * (0.85 + 0.3 * noise1(s / 90, SEED + 63));   // it comes and goes a little
+  G.uDeck.value = deck;
+  cloudSea.visible = deck > 0;
+  billows.visible = clearAmt > 0.01;
+  wisps.visible = mist > 0.01;
   const cs = 15000 / 220;
   cloudSea.position.set(Math.round(camera.position.x / cs) * cs, 0, Math.round(camera.position.z / cs) * cs);
 }
@@ -127,6 +133,8 @@ const rain = makeRain();
 scene.add(rain);
 const cloudSea = makeCloudSea();
 scene.add(cloudSea);
+const billows = makeBillows(), wisps = makeWisps();
+scene.add(billows, wisps);
 const megas = new Megas(scene, track, SEED % 65536, city.pU.uPx, Q.has('mega'));
 const landmarks = new Landmarks(scene, track, paletteAt, SEED);
 const barges = new Barges(scene, track, paletteAt);

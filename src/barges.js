@@ -378,7 +378,7 @@ void main(){
   float lick = .6 + .6 * vnoise(vec2(vU.y * 12., t * 5. - uTime * 7.) + vK * 30.);
   vec3 c = mix(vec3(.75, .92, 1.), vec3(.1, .32, 1.), smoothstep(0., .35, t));
   c *= body * pow(1. - t, 1.8) * shock * lick * (.85 + .15 * sin(uTime * 23. + vK * 50.));
-  gl_FragColor = vec4(c * 1.5 * exp(-length(vView) * uFogDensity * uAboveK * .6) * (1. - unborn(vView)), 1.);
+  gl_FragColor = vec4(c * 1.5 * exp(-length(vView) * uFogDensity * uAboveK * .6) * through(length(vView)) * (1. - unborn(vView)), 1.);
 }`;
 const jetMat = new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: jetVert, fragmentShader: jetFrag, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
 // what the yards had: sea green, mustard, grey, a white long gone, oxide red

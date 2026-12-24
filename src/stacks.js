@@ -81,7 +81,7 @@ void main(){
   vec3 smoke = vec3(.016, .014, .014) + skyBase(vec3(V.x, .25, V.z)) * (.25 + .4 * s2);
   smoke += vec3(1., .3, .06) * exp(-max(y - tall * .5, 0.) * 4.2) * (.12 + .5 * smoothstep(.35, .7, s2)) * (.8 + .6 * surge);
   smoke = applyFog(smoke, vView, 1.);
-  float far = exp(-length(vView) * uFogDensity * uAboveK * .4) * (1. - unborn(vView));
+  float far = exp(-length(vView) * uFogDensity * uAboveK * .4) * through(length(vView)) * (1. - unborn(vView));
   a *= far;
   gl_FragColor = vec4(fire * far + smoke * a * (1. - clamp(body, 0., 1.)), a * (1. - clamp(heat, 0., 1.) * .5));
 }`;

@@ -227,6 +227,7 @@ export class Skylands {
   constructor(scene, track, seed, mat, force) {
     this.force = force; // ?sky=0..3
     this.scene = scene; this.track = track; this.seed = seed; this.mat = farTwin(mat);
+    this.mat.uniforms.uAloft = { value: 1 };   // the same walls as in the streets, in another light
     this.live = new Map();
   }
   // plan distance from a point to the road, and the road's height there

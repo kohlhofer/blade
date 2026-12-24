@@ -37,7 +37,7 @@ void main(){
   a += exp(-abs(d.y) * 90.) * pow(max(1. - abs(d.x) * 2., 0.), 2.) * 1.2;   // anamorphic bar
   a *= smoothstep(.5, .3, r);
   float dist = length(vView);
-  gl_FragColor = vec4(uCol * a * uGain * exp(-dist * uFogDensity * .35), 1.);
+  gl_FragColor = vec4(uCol * a * uGain * exp(-dist * uFogDensity * .35) * through(dist), 1.);
 }`;
 const coneVert = /* glsl */ `
 varying vec2 vUv; varying vec3 vView; varying vec3 vN;
@@ -49,7 +49,7 @@ varying vec2 vUv; varying vec3 vView; varying vec3 vN;
 void main(){
   float f = pow(abs(dot(normalize(vN), normalize(vView))), 1.6);
   float a = f * pow(clamp(vUv.y, 0., 1.), 2.2) * (.75 + .25 * vnoise(vec2(vUv.x * 40., vUv.y * 6. - uTime * .6)));
-  gl_FragColor = vec4(uCol * a * .22 * uGain * exp(-length(vView) * uFogDensity * .4), 1.);
+  gl_FragColor = vec4(uCol * a * .22 * uGain * exp(-length(vView) * uFogDensity * .4) * through(length(vView)), 1.);
 }`;
 
 function hullGeo() {

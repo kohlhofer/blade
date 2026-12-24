@@ -35,7 +35,7 @@ vec2 glitchUv(vec2 uv, float seed){
   uv.x += (hash11(floor(uv.y * 120.) + tt) - .5) * .005;
   return uv;
 }
-float veil(vec3 viewPos){ float d = length(viewPos); return exp(-pow(d * uFogDensity * .62, 1.25)) * smoothstep(3., 40., d) * (1. - unborn(viewPos)); }
+float veil(vec3 viewPos){ float d = length(viewPos); return through(d) * exp(-pow(d * uFogDensity * .62, 1.25)) * smoothstep(3., 40., d) * (1. - unborn(viewPos)); }
 `;
 
 // ---- koi ------------------------------------------------------------------------------------
@@ -317,7 +317,7 @@ void main(){
   float f = pow(abs(dot(normalize(vN), V)), 1.5);
   float a = f * pow(clamp(1. - vUv.y, 0., 1.), 1.6) * (.7 + .3 * vnoise(vec2(vUv.y * 9. - uTime * .4, vUv.x * 12.)));
   float d = length(vView);
-  gl_FragColor = vec4(uTint * a * .22 * exp(-d * uFogDensity * .5), 1.);
+  gl_FragColor = vec4(uTint * a * .22 * exp(-d * uFogDensity * .5) * through(d), 1.);
 }`;
 const beamVert = /* glsl */ `
 varying vec2 vUv; varying vec3 vView; varying vec3 vN;

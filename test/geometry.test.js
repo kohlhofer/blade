@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MODELS, MAX_NOZZLES, BODY_X, BODY_Z, FLYERS, bodyGeometry, flyerGeometry } from '../src/bodies.js';
@@ -12,7 +13,7 @@ import { buildIsland, THEMES } from '../src/skyland.js';
 import { flareStack } from '../src/stacks.js';
 import { working, buildPlumes } from '../src/vapour.js';
 import { CAMPAIGNS, HOUSE_TILES, NEON_H, NEON_V, campaign } from '../src/house.js';
-import { G, REACH, farTwin } from '../src/glsl.js';
+import { G, REACH, farTwin, cloudAt, CLOUD_TOP } from '../src/glsl.js';
 import { CITY_CHUNK } from '../src/city.js';
 import { LEVELS } from '../src/quality.js';
 
@@ -154,6 +155,19 @@ test('steam leaves from a roof, here and there', () => {
   assert.ok(finite(g) && g.instanceCount === 2 && g.attributes.aVent.array[2] === -50, 'the far one is drawn first');
 });
 
+test('the deck comes and goes only where the cloud is too thick to see it', () => {
+  for (const rising of [false, true]) for (let y = 0, prev = cloudAt(0, rising); y <= 1100; y++) {
+    const c = cloudAt(y, rising);
+    assert.ok(c.mist >= 0 && c.mist <= 1 && Math.abs(c.mist - prev.mist) < 0.02 && Math.abs(c.clear - prev.clear) < 0.02, `no step in the mist at ${y} m`);
+    if (c.deck !== prev.deck) assert.ok(c.mist > 0.95, `the deck changes at ${y} m in mist of ${c.mist.toFixed(2)}`);
+    if (y > CLOUD_TOP + 95) assert.ok(c.mist === 0 && c.deck === 1, 'clear above');
+    if (y < 300) assert.ok(c.mist === 0 && c.deck === 0, 'and in the city');
+    prev = c;
+  }
+  // both ways it is the same up on the plateau, where one turns into the other
+  assert.deepEqual(cloudAt(830, true), cloudAt(830, false));
+});
+
 test('cloud banks gather only around what comes through the deck', () => {
   const box = (x, y, h, w = 40) => ({ x, z: 0, y, h, w, d: w });
   assert.equal(cloudBanks([box(0, 0, 400), box(200, 900, 100)]), null);
@@ -195,4 +209,10 @@ test('what is seen from further off fades in further off, and shares everything 
   assert.equal(m.uniforms.uReach, G.uReach);
   assert.ok(t.transparent);
   for (const l of LEVELS) assert.ok(l.ahead - CITY_CHUNK - 100 > 900, 'even the leanest level leaves room for the fade');
+});
+
+test('cards of cloud are laid out in the world, not on the screen, so they do not lean with the car', () => {
+  const far = readFileSync(new URL('../src/far.js', import.meta.url), 'utf8');
+  assert.ok(!/mv\.xy\s*\+=/.test(far), 'a card is offset along the axes of the camera');
+  assert.equal(far.match(/= cardRight\(/g)?.length, 3);
 });

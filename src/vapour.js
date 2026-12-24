@@ -31,7 +31,7 @@ void main(){
   float puff = mix(.35 + .65 * smoothstep(.25, .6, vnoise(vec2(y * 3.2 - t * .9, sd))), 1., dark);
   a *= smoothstep(0., .05, y) * smoothstep(1., mix(.1, .35, dark), y + (n1 - .47) * .7) * puff * mix(.85, .88, dark);
   a *= smoothstep(.5, .42, abs(x)) * smoothstep(5., 32., dist);
-  a *= exp(-dist * uFogDensity * uAboveK * .3) * (1. - unborn(vView));
+  a *= exp(-dist * uFogDensity * uAboveK * .3) * through(dist) * (1. - unborn(vView));
   if (a < .004) discard;
   vec3 V = worldDir(vView);
   vec3 lit = skyBase(vec3(V.x, .2, V.z)) * 2. + uFogGlow * 2.2 * exp(-y * 1.6) + vec3(.06, .066, .078) + vTint * .8 * exp(-y * 3.5);

@@ -19,7 +19,7 @@ export function makeSky() {
         float c2 = fbm(cp * 3.1 - vec2(uTime * .02, 0.) + c1 * 2.);
         float cl = smoothstep(.3, .8, c1 * .6 + c2 * .5);
         float up = smoothstep(-.05, .35, d.y);
-        float smog = 1. - uClear;
+        float smog = (1. - uClear) * (1. - .8 * uMistK);
         col += uFogGlow * cl * up * .55 * smog;
         col *= 1. - .35 * up * (1. - cl) * smog;
         float fl = uFlash * pow(max(dot(d, uFlashDir), 0.), 2.);
@@ -29,7 +29,7 @@ export function makeSky() {
           vec3 id = floor(sd);
           float hs = hash21(id.xy + id.z * 57.3);
           float st = step(.982, hs) * smoothstep(.42, .04, length(fract(sd) - .5));
-          col += vec3(.8, .9, 1.) * st * (.25 + 2.6 * pow(fract(hs * 91.7), 3.)) * uClear * smoothstep(.02, .2, d.y) * (.8 + .2 * sin(uTime * 3. + hs * 400.));
+          col += vec3(.8, .9, 1.) * st * (.25 + 2.6 * pow(fract(hs * 91.7), 3.)) * uClear * (1. - uMistK) * smoothstep(.02, .2, d.y) * (.8 + .2 * sin(uTime * 3. + hs * 400.));
         }
         gl_FragColor = vec4(col, 1.);
       }`,

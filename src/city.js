@@ -35,6 +35,7 @@ void main(){
 // Poured concrete, not glass: deep-set openings, blank bays, stains, sodium light from below.
 const bFrag = /* glsl */ `
 ${COMMON}
+uniform float uAloft;   // 1 for what floats above the clouds: no street below it, and a dawn to one side
 varying vec3 vL; varying vec3 vN; varying vec3 vView; varying vec4 vF; varying vec4 vSeed; varying vec3 vTint; varying vec4 vWash;
 void main(){
   float seed = vSeed.x, style = vSeed.y, litF = vSeed.z;
@@ -52,12 +53,19 @@ void main(){
   vec3 alb = mix(vec3(.060, .056, .052), vec3(.105, .094, .080), hash11(seed * 3.7));
   // light: the dead sky, and the city's own glow climbing the walls from the streets
   vec3 light = skyBase(N) * 2.6 + uFogGlow * (2.6 * exp(-max(wy, 0.) / 140.) + .7) + vec3(.03, .034, .042);
+  if (uAloft > .5) {
+    vec3 L = normalize(vec3(.25, .2, -1.));
+    float sun = dot(N, L);
+    light = clearSky(N) * 3.2 + vec3(.17, .195, .26) * (1. + .4 * N.y);           // open sky all round
+    light += vec3(.95, .47, .24) * (max(sun, 0.) * 1.3 + .3 * (sun * .5 + .5));    // the dawn, raking in from ahead
+    light += vec3(.46, .37, .38) * (.6 - .4 * N.y) * (1. + .4 * sun);                // and what the cloud tops send back up
+  }
   light += lampLight(vView, N) + spill(vView, N) * 1.2;
   light += uFlash * vec3(.5, .6, .9) * (.2 + .8 * max(dot(N, uFlashDir), 0.));
   vec3 col; vec3 em = vec3(0.);
   if (abs(N.y) > .5) {
     float tar = vnoise(vL.xz * .18 + seed * 9.);
-    col = alb * .55 * (.7 + .5 * tar) * (skyBase(vec3(0., 1., 0.)) * 2.2 + vec3(.012));
+    col = alb * .55 * (.7 + .5 * tar) * mix(skyBase(vec3(0., 1., 0.)) * 2.2 + vec3(.012), light * 1.6, uAloft);
   } else {
     float fw = vF.y, face = vF.z * 1.7;
     vec2 fuv = vec2(vF.x, wy);
@@ -135,13 +143,14 @@ void main(){
     // sodium floods washing up from each setback
     float fy = vL.y;
     float flood = (1. - .7 * plain) * step(.3, hash11(seed * 31. + vSeed.w)) * exp(-fy / (14. + 30. * hash11(seed * 37.))) * (.55 + .45 * sin(fuv.x * .22 + seed * 20.));
-    col += c * vec3(1., .5, .17) * flood * 3.2 * (1. - open);
+    col += c * vec3(1., .5, .17) * flood * 3.2 * (1. - open) * (1. - .88 * uAloft);
     // its own board or sign, washing the wall around it
     if (vWash.w > 0.) { vec3 dv = vL - vWash.xyz; col += c * vTint * exp(-dot(dv, dv) / (vWash.w * vWash.w)) * 5. * (1. - open) * (.85 + .15 * sin(uTime * 7. + seed * 60.)); }
     // a thin wet sheen
     float F = pow(1. - max(dot(-V, N), 0.), 4.);
     col += skyBase(reflect(V, N)) * F * .12;
   }
+  em *= 1. - .5 * uAloft;   // lamps look weaker against a sky that is getting light
   float fk = mix(1., .78, clamp(dot(em, vec3(.5)), 0., 1.));
   gl_FragColor = vec4(applyFog(col + em, vView, fk), 1.);
 }`;
@@ -172,7 +181,7 @@ void main(){
   float dist = length(vView);
   vec3 wd = worldDir(vView);
   float f = fogAmt(dist, cameraPosition.y + wd.y * dist) * .7;
-  gl_FragColor = vec4(c * (1. - f) * (1. - unborn(vView)), 1.);
+  gl_FragColor = vec4(c * (1. - f) * through(dist) * (1. - unborn(vView)), 1.);
 }`;
 
 // the crossing traffic, close enough to have a shape
@@ -246,7 +255,7 @@ export class City {
     this.paletteAt = paletteAt;
     this.chunks = new Map();
     this.passes = [];
-    this.bMat = new THREE.ShaderMaterial({ uniforms: { ...G }, vertexShader: bVert, fragmentShader: bFrag });
+    this.bMat = new THREE.ShaderMaterial({ uniforms: { ...G, uAloft: { value: 0 } }, vertexShader: bVert, fragmentShader: bFrag });
     this.pU = { ...G, uPx: { value: 800 } };
     this.pMat = new THREE.ShaderMaterial({
       uniforms: this.pU, vertexShader: pVert, fragmentShader: pFrag,
