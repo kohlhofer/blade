@@ -116,7 +116,8 @@ export function makeRain(count = 16000) {
         vec3 d = normalize(vDir);
         vec3 c = vec3(.5, .6, .75) * .22 + skyBase(vec3(d.x, -.1, d.z)) * 1.6;
         c += uFlash * vec3(.7, .8, 1.) * .8;
-        gl_FragColor = vec4(c * vA, 1.);
+        // inside the cloud there is nothing behind it to lose it in: it all but goes, and comes back with the city
+        gl_FragColor = vec4(c * vA * (1. - .94 * uMistK), 1.);
       }`,
     blending: THREE.AdditiveBlending, depthWrite: false, transparent: true,
   });
