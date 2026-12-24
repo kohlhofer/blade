@@ -302,6 +302,7 @@ addEventListener('dblclick', fullscreen);
 
 // ---------------------------------------------------------------- state
 const F = newFrame(), Fa = newFrame(), Fr = newFrame();
+const tube = {};
 const shipPos = new THREE.Vector3(), shipFwd = new THREE.Vector3(), shipUp = new THREE.Vector3(), shipRight = new THREE.Vector3();
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const prevCam = new THREE.Vector3();
@@ -608,6 +609,9 @@ function frame(now) {
   shipU.uShipFwdV.value.copy(shipFwd).transformDirection(camera.matrixWorldInverse);
   shipU.uBoost.value = boost;
   hero.u.uUnder.value.copy(paletteAt(S).edge).multiplyScalar(0.25);
+  track.frame(S, Fa); track.tube(S, tube);
+  G.uTubeO.value.copy(Fa.pos); G.uTubeR.value.copy(Fa.right); G.uTubeF.value.copy(Fa.fwd);
+  G.uTube.value.set(tube.a, tube.b, S % 1024); G.uTubeCol.value.copy(paletteAt(S).edge);
 
   updateEnv(_v3.copy(shipPos).addScaledVector(UP, 2.5));
 

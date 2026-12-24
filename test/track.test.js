@@ -90,3 +90,23 @@ test('nothing under the road comes up through it, however far it leans', () => {
   }
   assert.ok(steep > 10, `enough steep bends looked at, got ${steep}`);
 });
+
+test('the road knows how far it is to the mouths of a tunnel, for what it mirrors', () => {
+  const t = new Track(21, { tunnel: true }), F = newFrame();
+  t.get(3000);
+  const { a, b } = t.tunnels[0];
+  assert.deepEqual(t.tube(a + 10), { a: -10, b: b - a - 10 });
+  assert.equal(t.tube(a - 300).a, 300, 'it is seen coming');
+  assert.equal(t.tube(a - 900).a, 1e6, 'far from any tunnel there is none');
+  assert.equal(new Track(21, { tunnel: true }).tube(a - 300).a, 300, 'even where the road ahead is not laid yet');
+  const pal = { edge: new THREE.Color(1, 0, 1), neon: [0, 1, 2, 3].map(() => new THREE.Color()) }, m = new THREE.MeshBasicMaterial();
+  const mats = { track: m, box: m, steam: m, glass: m, jet: m };
+  const c = Math.floor((a + 20) / CHUNK), g = buildTrackChunk(t, c, mats, () => pal, () => {}).children[0].geometry;
+  const tube = g.attributes.aTube, fwd = g.attributes.aFwd, per = tube.count / (CHUNK / DS + 1);
+  for (let r = 0; r <= CHUNK / DS; r += 16) {
+    const s = c * CHUNK + r * DS, i = r * per;
+    assert.ok(Math.abs(tube.getZ(i) - (a - s)) < 1e-2 && Math.abs(tube.getW(i) - (b - s)) < 1e-2, `ring at ${s}`);
+    t.frame(s, F);
+    assert.ok(Math.abs(fwd.getZ(i) - F.fwd.z) < 1e-5);
+  }
+});

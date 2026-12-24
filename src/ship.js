@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { G, COMMON } from './glsl.js';
+import { TUBE_GLSL } from './track.js';
 import { MODELS, MAX_NOZZLES, bodyGeometry } from './bodies.js';
 
 // Works markings: hazard blocks, stencilled numerals, warning plates and service pictograms.
@@ -49,7 +50,9 @@ void main(){
 }`;
 const sFrag = /* glsl */ `
 ${COMMON}
+${TUBE_GLSL}
 uniform samplerCube uEnv;
+uniform vec3 uTubeO; uniform vec3 uTubeR; uniform vec3 uTubeF; uniform vec3 uTube; uniform vec3 uTubeCol;
 uniform vec3 uHull; uniform vec3 uLivery; uniform vec3 uGlow; uniform float uBoost; uniform vec3 uUnder; uniform float uSeed;
 uniform sampler2D uDecal;
 // one marking slot: where it sits, how big, and which plate, all drawn from this machine's seed
@@ -126,11 +129,22 @@ void main(){
   float F = mix(.04, .5, metal) + (1. - mix(.04, .5, metal)) * pow(1. - ndv, 4.);
   vec3 env = textureLod(uEnv, R, rough * 7.).rgb;
   vec3 amb = skyBase(N) * .5 + textureLod(uEnv, N, 7.).rgb * .6;
+  float roofed = 0.;
+  if (uTube.x < 9e5) {
+    vec3 up = cross(uTubeR, uTubeF), o = cameraPosition + transpose(mat3(viewMatrix)) * vView - uTubeO;
+    vec3 p = vec3(dot(o, uTubeR), dot(o, up), 0.), d = vec3(dot(R, uTubeR), dot(R, up), dot(R, uTubeF));
+    float z = dot(o, uTubeF);
+    vec2 ends = uTube.xy - z;
+    vec4 m = tubeRay(p, d, ends, uTube.z + z, uTubeCol, .04 + rough * .3, 0.);
+    env = mix(env, m.rgb * .5, m.a);
+    roofed = smoothstep(-4., 4., -ends.x) * smoothstep(-4., 4., ends.y);
+    amb = mix(amb, vec3(.07) + uTubeCol * .07, roofed);
+  }
   vec3 col = base * amb + env * F * 1.5;
   // glow of its own field off the wet road below, and its engines along the flanks
   col += base * uUnder * max(-N.y, 0.) * 2.5;
   col += uGlow * .12 * (1. + 3. * uBoost) * smoothstep(1., 3.6, vP.z) * (base + .02) * 4.;
-  col += base * (lampLight(vView, N) + spill(vView, N) * 2.) + lampSpec(vView, N, V, 40.) * F * .5;
+  col += base * (lampLight(vView, N) + spill(vView, N) * 2. * (1. - roofed)) + lampSpec(vView, N, V, 40.) * F * .5;
   col += em;
   gl_FragColor = vec4(applyFog(col, vView, 1.), 1.);
 }`;

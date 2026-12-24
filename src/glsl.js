@@ -10,6 +10,10 @@ export const G = {
   uFlashDir: { value: new THREE.Vector3(0, 0.3, -1).normalize() },
   uEnv: { value: null },
   uWet: { value: 1 },
+  uTubeO: { value: new THREE.Vector3() },   // the road under the car, for cars to mirror the tunnel they are in
+  uTubeR: { value: new THREE.Vector3(1, 0, 0) }, uTubeF: { value: new THREE.Vector3(0, 0, -1) },
+  uTube: { value: new THREE.Vector3(1e6, 1e6, 0) },   // metres to either mouth, place along the road
+  uTubeCol: { value: new THREE.Color(0, 0, 0) },
   uLampPos: { value: new THREE.Vector3() },
   uLampCol: { value: new THREE.Color(0, 0, 0) },
   uLampMap: { value: null },

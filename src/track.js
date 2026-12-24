@@ -247,6 +247,14 @@ export class Track {
     return this.base + lo;
   }
 
+  // the tunnel at s, or the nearest one within reach of a reflection: how far off its two mouths are
+  tube(s, o = {}) {
+    this.get(Math.ceil((s + 400) / DS));   // far enough to know of one coming up
+    o.a = o.b = 1e6;
+    for (const t of this.tunnels) if (t.a - s < 400 && t.b - s > -400) { o.a = t.a - s; o.b = t.b - s; }
+    return o;
+  }
+
   inTunnel(a, b) {
     for (const t of this.tunnels) if (t.a < b && t.b > a) return true;
     return this._nextTunnel < b;
@@ -276,20 +284,61 @@ const PROFILE = [
   [-11.3, 1.4, -10, 0, 1],
 ];
 const ARCH = [];
+const TUBE = { R: 12.2, H: 9.4 };
 {
-  const N = 12, R = 12.2, H = 9.4;
+  const N = 12, { R, H } = TUBE;
   for (let k = 0; k < N; k++) {
     const a0 = (k / N) * Math.PI, a1 = ((k + 1) / N) * Math.PI;
     ARCH.push([R * Math.cos(a0), 1.4 + H * Math.sin(a0), R * Math.cos(a1), 1.4 + H * Math.sin(a1), 5, k / N, (k + 1) / N]);
   }
 }
 
+// What a mirror inside a tunnel sees. The reflection camera stands in one place and cannot do it: the lights are a few
+// metres away and stream past. So the ray is followed to the shell, and the lights there are worked out again.
+// p: where it starts, d: where it goes (right, up, along the road). ends: metres to either mouth. Alpha is 0 where the
+// ray leaves by a mouth, and the city shows after all.
+export const TUBE_GLSL = /* glsl */ `
+// lights h to either side of the middle of every period, out of focus by w: soft bumps that even out to their average
+float comb(float x, float h, float w){
+  float k = 1. / (39.5 * (h * h * .4 + w * w * .3));
+  return min(2. * h * sqrt(1. + 6.283 * k) * exp(-k * (1. + cos(6.28318 * x))), 1.);
+}
+vec4 tubeRay(vec3 p, vec3 d, vec2 ends, float s, vec3 edge, float blur, float px){
+  vec2 q = vec2(p.x / ${TUBE.R.toFixed(2)}, (p.y - 1.4) / ${TUBE.H.toFixed(2)}), e = vec2(d.x / ${TUBE.R.toFixed(2)}, d.y / ${TUBE.H.toFixed(2)});
+  float A = max(dot(e, e), 1e-6), B = dot(q, e), C = min(dot(q, q) - 1., 0.);
+  float t = (-B + sqrt(B * B - A * C)) / A;
+  bool deck = d.y < 0. && p.y - 1.4 + d.y * t < -1.4;
+  if (deck) t = max(-p.y / d.y, 0.);
+  float z = t * d.z, w = t * blur, wz = max(w * 2., px), soft = 1. + wz * .5;
+  float hit = smoothstep(ends.x - soft, ends.x + soft, z) * (1. - smoothstep(ends.y - soft, ends.y + soft, z));
+  if (hit <= 0.) return vec4(0.);
+  vec3 c = vec3(.012) + edge * .02;
+  float at = s + z;
+  if (deck) {
+    float k = .2 + w;
+    c += edge * 2. * .2 / k * exp(-pow((abs(p.x + d.x * t) - 9.35) / k, 2.));
+  } else {
+    vec2 h = q + e * t;
+    float u = atan(h.y, h.x) / 3.14159265, k = .004 + w / 34.;
+    vec3 g = vec3(u - .12, u - .88, u - .5) / vec3(k, k, k + .01);
+    g = exp(-g * g);
+    c += mix(edge, vec3(1.), .35) * comb(at / 16., .0275, wz / 16.) * 3.2;
+    c += vec3(1., .82, .6) * (g.x + g.y) * .004 / k * 1.6 * comb(at / 16. + .1, .4, wz / 16.);
+    c += edge * g.z * .014 / (k + .01) * 1.6 * comb(at / 4. + .2, .3, wz / 4.);
+  }
+  return vec4(c, hit);
+}`;
+
 const trackVert = /* glsl */ `
 attribute vec4 aData; // u, sLocal, part, pad
 attribute vec4 aCol; // edge colour, pad lane
 attribute float aSlot;
+attribute vec4 aTube; // place in the cross-section, metres to the mouths of the tunnel
+attribute vec3 aRight; attribute vec3 aFwd;
 varying vec4 vData; varying vec4 vCol; varying vec3 vN; varying vec3 vView; varying float vSlot;
+varying vec4 vTube; varying vec3 vRight; varying vec3 vFwd;
 void main(){
+  vTube = aTube; vRight = aRight; vFwd = aFwd;
   vData = aData; vCol = aCol; vN = normal; vSlot = aSlot;
   vec4 mv = modelViewMatrix * vec4(position, 1.);
   vView = mv.xyz;
@@ -298,10 +347,12 @@ void main(){
 
 const trackFrag = /* glsl */ `
 ${COMMON}
+${TUBE_GLSL}
 uniform samplerCube uEnv;
 uniform float uWet;
 uniform vec3 uShipV; uniform vec3 uShipFwdV; uniform vec3 uShipCol; uniform float uBoost;
 varying vec4 vData; varying vec4 vCol; varying vec3 vN; varying vec3 vView; varying float vSlot;
+varying vec4 vTube; varying vec3 vRight; varying vec3 vFwd;
 
 void main(){
   float u = vData.x, s = vData.y, part = vData.z, pad = vData.w;
@@ -393,9 +444,21 @@ void main(){
   // vertical smear, the way neon drags down a wet street
   env += textureLod(uEnv, normalize(R + vec3(0., .18, 0.)), 2.5 + rough * 5.).rgb * .6;
   env += textureLod(uEnv, normalize(R + vec3(0., .42, 0.)), 3.5 + rough * 4.).rgb * .35;
+  // under a roof it is the tunnel that shows, and no light comes in from the city
+  float roofed = 0.;
+  if (vTube.z < 9e5) {
+    float px = length(vView) * .004;
+    if (part < 2.5 || (part > 4.5 && !back)) {
+      vec3 up = cross(vRight, vFwd), p = vec3(vTube.xy, 0.), r = normalize(mix(reflect(V, N), R, .6)), d = vec3(dot(r, vRight), dot(r, up), dot(r, vFwd));
+      if (part < .5) d.y = max(d.y, .6 * dot(reflect(V, N), up));   // a ripple never tips the mirror under the road
+      vec4 near = tubeRay(p, d, vTube.zw, s, edge, .015 + rough * .1, px), wide = tubeRay(p, d, vTube.zw, s, edge, .12 + rough * .3, px);
+      env = mix(env, near.rgb * .9 + wide.rgb * .6, near.a);
+      roofed = smoothstep(-4., 4., -vTube.z) * smoothstep(-4., 4., vTube.w);
+    }
+  }
   col += env * F * wet * uWet * 1.25;
-  col += skyBase(N) * .05;
-  vec3 sp = spill(vView, N);
+  col += skyBase(N) * .05 * (1. - roofed);
+  vec3 sp = spill(vView, N) * (1. - roofed);
   col += sp * (.012 + .05 * wet * F) ;
   col += vec3(.05) * lampLight(vView, N) + lampSpec(vView, Nr, V, mix(60., 500., wet)) * F * wet * 1.5;
 
@@ -579,10 +642,13 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
   const O = track.get(i0);
   const ox = O.x, oy = O.y, oz = O.z;
   const segs = PROFILE.length;
-  const pos = [], nor = [], dat = [], col = [], idx = [], slt = [];
+  const pos = [], nor = [], dat = [], col = [], idx = [], slt = [], tub = [], rgt = [], fwd = [];
   const sBase = (i0 % 512) * DS;
   const s0 = i0 * DS, s1 = s0 + CHUNK;
   const pads = track.pads.filter((p) => p.s + p.len > s0 && p.s < s1);
+
+  const tube = track.tube(s0 + CHUNK / 2);
+  const tubeA = tube.a + CHUNK / 2, tubeB = tube.b + CHUNK / 2;   // from the start of the chunk
 
   const ringStart = [];
   for (let r = 0; r <= RINGS; r++) {
@@ -614,6 +680,9 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
           slt.push(slot > 0.001 ? slot : x * gapSide > 0 ? Math.min(gapK, 1) - 1 : 0);
           pos.push(F0.pos.x - ox + F0.right.x * x + F0.up.x * y, F0.pos.y - oy + F0.right.y * x + F0.up.y * y, F0.pos.z - oz + F0.right.z * x + F0.up.z * y);
           nor.push(_c.x, _c.y, _c.z);
+          tub.push(x, y, tubeA - (tube.a < 1e6 ? r * DS : 0), tubeB - (tube.a < 1e6 ? r * DS : 0));
+          rgt.push(F0.right.x, F0.right.y, F0.right.z);
+          fwd.push(F0.fwd.x, F0.fwd.y, F0.fwd.z);
           const u = q[4] === 0 ? x : q[4] === 5 ? q[5 + e] : e;
           dat.push(u, sBase + r * DS, q[4], q[4] === 0 ? pad : 0);
           col.push(P.edge.r, P.edge.g, P.edge.b, lane);
@@ -641,6 +710,9 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
   g.setAttribute('aData', new THREE.Float32BufferAttribute(dat, 4));
   g.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 4));
   g.setAttribute('aSlot', new THREE.Float32BufferAttribute(slt, 1));
+  g.setAttribute('aTube', new THREE.Float32BufferAttribute(tub, 4));
+  g.setAttribute('aRight', new THREE.Float32BufferAttribute(rgt, 3));
+  g.setAttribute('aFwd', new THREE.Float32BufferAttribute(fwd, 3));
   g.setIndex(idx);
   const mesh = new THREE.Mesh(g, mats.track);
   mesh.frustumCulled = false;
@@ -846,6 +918,9 @@ export function buildTrackChunk(track, c, mats, paletteAt, addSign) {
         rg.setAttribute('aData', new THREE.Float32BufferAttribute(rd, 4));
         rg.setAttribute('aCol', new THREE.Float32BufferAttribute(rcol, 4));
         rg.setAttribute('aSlot', new THREE.Float32BufferAttribute(rs, 1));
+        // a slip road never runs through a tunnel
+        rg.setAttribute('aTube', new THREE.Float32BufferAttribute(rs.flatMap(() => [0, 0, 1e6, 1e6]), 4));
+        for (const k of ['aRight', 'aFwd']) rg.setAttribute(k, new THREE.Float32BufferAttribute(new Float32Array(rs.length * 3), 3));
         rg.setIndex(ri);
         const rm = new THREE.Mesh(rg, mats.track);
         rm.frustumCulled = false;
