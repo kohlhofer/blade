@@ -217,16 +217,14 @@ function updateEnv(pos) {
 // ---------------------------------------------------------------- the secret: type "pilot" and fly it yourself
 const pilot = new Pilot(), spelled = secret();
 const dash = document.getElementById('dash'), dashV = document.getElementById('dash-v'), dashC = document.getElementById('dash-c'), flyHint = document.getElementById('flyhint');
-let flyT = 0, before = null;
+let flyT = 0;
 function fly(on) {
   if (on === pilot.active) return;
   pilot.active = on; pilot.release(); pilot.charge = 1; pilot.jolt = 0;
   if (on) {
     begin(); forget();
     document.activeElement?.blur();
-    before = { manual, autoCam }; manual = 'chase'; autoCam = false;
-  } else ({ manual, autoCam } = before);
-  nextShot();
+  }
   dash.classList.toggle('on', on); flyHint.classList.toggle('on', on);
   clearTimeout(flyT);
   if (on) flyT = setTimeout(() => flyHint.classList.remove('on'), 9000);
@@ -293,30 +291,17 @@ addEventListener('keydown', (e) => {
   if (e.defaultPrevented) return;   // the pilot has it
   const k = e.key.toLowerCase();
   const onToggle = e.target.closest?.('#sound, #credit');
-  if (!started) { if ((k === 'enter' || k === ' ') && !onToggle || '1234567'.includes(k)) begin(); else if (k !== 'm' && k !== 's') return; }
-  if ('1234567msf'.includes(k)) forget();   // they know
+  if (!started) { if ((k === 'enter' || k === ' ') && !onToggle) begin(); else if (k !== 'm' && k !== 's') return; }
+  if ('msf'.includes(k)) forget();   // they know
   if (k === 'm') setMusic(!musicOn);
   else if (k === 's') setFx(!fxOn);
   else if (k === 'f') fullscreen();
 });
 paint();
-const label = document.getElementById('view');
-let labelT = 0;
-addEventListener('keydown', (e) => {
-  const n = '1234567'.indexOf(e.key);
-  if (n < 0) return;
-  manual = VIEWS[n];
-  autoCam = n === 0;
-  nextShot();
-  label.textContent = `${n + 1} \u00b7 ${VIEW_NAMES[n]}`;
-  label.classList.add('on');
-  clearTimeout(labelT);
-  labelT = setTimeout(() => label.classList.remove('on'), 1600);
-});
 addEventListener('dblclick', fullscreen);
 
 // ---------------------------------------------------------------- state
-const F = newFrame(), Fc = newFrame(), Fa = newFrame(), Fr = newFrame();
+const F = newFrame(), Fa = newFrame(), Fr = newFrame();
 const shipPos = new THREE.Vector3(), shipFwd = new THREE.Vector3(), shipUp = new THREE.Vector3(), shipRight = new THREE.Vector3();
 const _v = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const prevCam = new THREE.Vector3();
@@ -325,143 +310,45 @@ const UP = new THREE.Vector3(0, 1, 0);
 let S = Q.has('s') ? +Q.get('s') : 40;
 let speed = 60, boost = 0, time = 0, tunnelAmt = 0, lensAmt = 1, fade = 0;
 let wasTun = false, lastHr = null, nextVoice = 12, rainAmt = 1, wake = 0, swell = 0;
-let padI = 0, gantryMark = S, camLat = 0, camRoll = 0, fov = 74;
+let padI = 0, gantryMark = S, fov = 74;
 let flashT = 14 + rnd() * 20, flashes = [];
-// 1 = the director (auto); 2-7 hold one perspective
-const VIEWS = [null, 'chase', 'nose', 'low', 'high', 'drone', 'flyby'];
-const VIEW_NAMES = ['auto', 'chase', 'cockpit', 'low', 'high', 'overhead', 'trackside'];
-let autoCam = Q.get('cam') === 'auto';
-let manual = Q.get('cam') && VIEWS.includes(Q.get('cam')) ? Q.get('cam') : autoCam ? null : 'nose';   // cockpit unless asked otherwise; 1 hands over to the director
-
-// ---------------------------------------------------------------- camera director
-const shot = { mode: 'chase', t: 0, dur: 16, side: 1, a: 0, b: 0, s0: 0, pos: new THREE.Vector3(), cut: true };
-function nextShot() {
-  const tunnelNear = track.inTunnel(S - 80, S + speed * 9 + 420);
-  let mode;
-  const open = manual === 'high' || manual === 'drone' || manual === 'flyby';
-  let hold = false;
-  const tunnelClose = open && track.inTunnel(S - 80, S + 300);
-  if (manual && !tunnelClose) mode = manual;
-  else if (manual) { mode = 'chase'; hold = true; } // no room for that camera in a tunnel: ride chase until it ends
-  else if (shot.mode !== 'chase' && rnd() < 0.55) mode = 'chase';
-  else {
-    const opts = tunnelNear ? ['nose', 'nose', 'low', 'chase'] : ['nose', 'nose', 'flyby', 'flyby', 'low', 'high', 'drone', 'flyby'];
-    do { mode = opts[Math.floor(rnd() * opts.length)]; } while (mode === shot.mode);
-  }
-  shot.mode = mode;
-  shot.t = 0;
-  shot.cut = true;
-  shot.side = rnd() < 0.5 ? -1 : 1;
-  shot.a = rnd();
-  shot.b = rnd();
-  shot.s0 = S;
-  shot.dur = { chase: 10 + rnd() * 10, nose: 7 + rnd() * 7, low: 5 + rnd() * 3, high: 6 + rnd() * 4, drone: 6 + rnd() * 4, flyby: 30 }[mode];
-  if (hold) shot.dur = 1.5;
-  else if (manual && mode !== 'flyby') shot.dur = mode === 'low' ? 9 : 1e9;
-  if (mode === 'flyby') {
-    const ahead = 110 + rnd() * 90;
-    shot.s1 = S + ahead;
-    track.frame(shot.s1, Fa);
-    shot.pos.copy(Fa.pos).addScaledVector(Fa.right, shot.side * (14.6 + rnd() * 1.8)).addScaledVector(Fa.up, 4 + shot.a * shot.a * 10);
-  }
-}
-
+// ---------------------------------------------------------------- camera: from behind the windshield, always
+let camCut = true;   // the first frame lands where it belongs, nothing glides in
 let boostC = 0;
 function updateCamera(dt) {
   boostC = damp(boostC, boost, boost > boostC ? 7 : 3, dt); // the kick lands over a few frames, never in one
-  shot.t += dt;
-  if (shot.t > shot.dur || (shot.mode === 'flyby' && S > shot.s1 + 150)) nextShot();
-  if ((shot.mode === 'high' || shot.mode === 'drone' || shot.mode === 'flyby') && F.tun) nextShot();
-  const k = shot.t / shot.dur;
   const sp = clamp((speed - 80) / 120, 0, 1);
-  let tFov = 74, blur = 0, lens = 1;
-  camLat = shot.cut ? hero.lat * 0.7 : damp(camLat, hero.lat * 0.7, 3, dt);
-
-  if (shot.mode === 'chase') {
-    const back = 12.5 + 3.5 * boostC + 2 * sp;
-    track.frame(S - back, Fc);
-    track.frame(S + 34, Fa);
-    camera.position.copy(Fc.pos).addScaledVector(Fc.right, camLat).addScaledVector(Fc.up, 4.0 - 0.5 * boostC + 0.75 * pilot.lift);
-    _v.copy(Fa.pos).addScaledVector(Fa.right, hero.lat * 0.35).addScaledVector(Fa.up, 1.6);
-    _v2.copy(shipPos).lerp(_v, 0.72);
-    camRoll = shot.cut ? Fc.roll : damp(camRoll, Fc.roll + hero.roll * 0.3, 4, dt);
-    _v3.copy(UP).applyAxisAngle(Fc.fwd, camRoll * 0.85);
-    camera.up.copy(_v3);
-    camera.lookAt(_v2);
-    tFov = 76 + 20 * boostC + 8 * sp;
-    blur = 0.01 + 0.022 * sp + 0.075 * boostC;
-  } else if (shot.mode === 'nose') {
-    track.frame(S + 26, Fa);
-    camera.position.copy(shipPos).addScaledVector(shipUp, 0.92).addScaledVector(shipFwd, 1.95);
-    _v.copy(Fa.pos).addScaledVector(Fa.right, hero.lat * 0.6).addScaledVector(Fa.up, 1.6);
-    camera.up.copy(shipUp);
-    camera.lookAt(_v);
-    tFov = 98 + 14 * boostC;
-    blur = 0.025 + 0.04 * sp + 0.09 * boostC;
-  } else if (shot.mode === 'low') {
-    camera.position.copy(shipPos).addScaledVector(F.right, shot.side * (6.5 + shot.a * 2)).addScaledVector(F.up, -0.7 + shot.b * 0.9).addScaledVector(F.fwd, lerp(-5, -0.5, k));
-    _v.copy(shipPos).addScaledVector(F.fwd, 1.5 - 1.0 * k).addScaledVector(F.up, 0.2);
-    camera.up.copy(F.up);
-    camera.lookAt(_v);
-    tFov = 50;
-    blur = 0.01;
-    lens = 0.6;
-  } else if (shot.mode === 'high') {
-    track.frame(S - 30 - shot.a * 10, Fc);
-    camera.position.copy(Fc.pos).addScaledVector(Fc.right, shot.side * (4 + 5 * shot.b)).addScaledVector(UP, 15 + 5 * shot.a + 3 * k);
-    _v.copy(shipPos).addScaledVector(shipFwd, 24);
-    camera.up.copy(UP);
-    camera.lookAt(_v);
-    tFov = 64;
-    blur = 0.008;
-    lens = 0.7;
-  } else if (shot.mode === 'drone') {
-    camera.position.copy(shipPos).addScaledVector(UP, 46 + 30 * shot.a).addScaledVector(shipFwd, -14);
-    _v.copy(shipPos).addScaledVector(shipFwd, 22);
-    camera.up.copy(shipFwd).applyAxisAngle(UP, shot.side * (0.25 + 0.3 * shot.b) * (1 - k));
-    camera.lookAt(_v);
-    tFov = 52;
-    lens = 0.5;
-  } else {
-    // flyby: a camera bolted to the barrier, whip-panning as the field goes through
-    camera.position.copy(shot.pos);
-    const d = camera.position.distanceTo(shipPos);
-    _v.copy(shipPos).addScaledVector(shipFwd, clamp(d * 0.06, 0, 6));
-    camera.up.copy(UP);
-    camera.lookAt(_v);
-    tFov = clamp((2 * Math.atan(11 / Math.max(d, 8)) * 180) / Math.PI, 9, 62);
-    lens = 0.8;
-    if (shot.cut) fov = tFov;
-    fov = damp(fov, tFov, 6, dt);
-    tFov = fov;
-  }
+  track.frame(S + 26, Fa);
+  camera.position.copy(shipPos).addScaledVector(shipUp, 0.92).addScaledVector(shipFwd, 1.95);
+  _v.copy(Fa.pos).addScaledVector(Fa.right, hero.lat * 0.6).addScaledVector(Fa.up, 1.6);
+  camera.up.copy(shipUp);
+  camera.lookAt(_v);
+  const tFov = 98 + 14 * boostC, blur = 0.025 + 0.04 * sp + 0.09 * boostC;
 
   // engine shake: fine and fast, heavier under boostC
-  const sh = (0.012 + 0.03 * sp + 0.11 * boostC + 0.5 * pilot.jolt) * (shot.mode === 'flyby' ? 0.3 : 1);
+  const sh = 0.012 + 0.03 * sp + 0.11 * boostC + 0.5 * pilot.jolt;
   camera.position.x += (noise1(time * 23, 1) * sh);
   camera.position.y += (noise1(time * 27, 2) * sh);
   camera.rotateZ(noise1(time * 9, 3) * sh * 0.05);
 
-  fov = shot.cut ? tFov : damp(fov, tFov, 3.5, dt);
+  fov = camCut ? tFov : damp(fov, tFov, 3.5, dt);
   camera.fov = fov;
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);
-  post.u.uBlur.value = shot.cut ? blur : damp(post.u.uBlur.value, blur, 4, dt);
+  post.u.uBlur.value = camCut ? blur : damp(post.u.uBlur.value, blur, 4, dt);
   const wetLens = smooth(0.03, 0.4, rainAmt);
-  lensAmt = damp(lensAmt, (lens + wake * 0.9) * (1 - tunnelAmt) * wetLens, tunnelAmt > 0.5 ? 0.35 : 1.2, dt);
+  lensAmt = damp(lensAmt, (1 + wake * 0.9) * (1 - tunnelAmt) * wetLens, tunnelAmt > 0.5 ? 0.35 : 1.2, dt);
   post.u.uLens.value = lensAmt;
-  post.u.uGlass.value = damp(post.u.uGlass.value, shot.mode === 'nose' ? Math.min(1, rainAmt * 1.2 + wake) : 0, 1.5, dt);
+  post.u.uGlass.value = damp(post.u.uGlass.value, Math.min(1, rainAmt * 1.2 + wake), 1.5, dt);
   post.u.uDropK.value = 0.22 + 0.3 * post.u.uGlass.value + 0.3 * wake;
   post.u.uSpeedK.value = sp + boostC;
   post.u.uGlassT.value += dt * (0.7 + 1.5 * sp + 1.2 * boostC);   // the water always runs outward, toward you; speed only hurries it
 
   // vanishing point for the radial smear
-  if (shot.mode === 'chase' || shot.mode === 'nose') {
-    track.frame(S + 160, Fa);
-    _v.copy(Fa.pos).project(camera);
-    post.u.uCentre.value.set(clamp(0.5 + _v.x * 0.5, 0.25, 0.75), clamp(0.5 + _v.y * 0.5, 0.3, 0.7));
-  } else post.u.uCentre.value.set(0.5, 0.5);
-  shot.cut = false;
+  track.frame(S + 160, Fa);
+  _v.copy(Fa.pos).project(camera);
+  post.u.uCentre.value.set(clamp(0.5 + _v.x * 0.5, 0.25, 0.75), clamp(0.5 + _v.y * 0.5, 0.3, 0.7));
+  camCut = false;
 }
 
 // ---------------------------------------------------------------- flight
@@ -567,7 +454,7 @@ function updateFlight(dt) {
     r.ship.group.visible = Math.abs(r.off) < 900;
     // out of sight, somebody else takes the slot
     const away = r.off < -170 || r.off > 330;
-    if (away && !r.away && shot.mode !== 'flyby') { r.away = true; r.ship.become(fromGarage(RIVALS.map((o) => o.ship.model))); r.size = SIZES[r.ship.model]; }
+    if (away && !r.away) { r.away = true; r.ship.become(fromGarage(RIVALS.map((o) => o.ship.model))); r.size = SIZES[r.ship.model]; }
     else if (Math.abs(r.off) < 100) r.away = false;
     // sitting in someone's spray
     if (r.off > 3 && r.off < 46 && Math.abs(r.lat - hero.lat) < 3) wake = Math.max(wake, (1 - r.off / 46) * (1 - Math.abs(r.lat - hero.lat) / 3));
@@ -653,9 +540,6 @@ function updateLampMap() {
 // ---------------------------------------------------------------- loop
 resize();
 addEventListener('resize', resize);
-nextShot();
-shot.mode = manual || 'chase';
-shot.dur = 14;
 
 if (Q.has('play')) fly(true);
 
@@ -758,7 +642,6 @@ renderer.setRenderTarget(null);
 window.__audio = audio;
 window.__dbg = { pilot, traffic, RIVALS, hero, track, city, megas, landmarks, trackChunks, hauler, barges, skylands, governor, warm, G };
 window.__cam = camera;
-window.__shot = shot;
 window.__lm = () => ({ all: track.landmarks.map((l) => [Math.round(l.s), l.type, !!l.done, !!l.tun]), live: landmarks.live.map((l) => [Math.round(l.s), l.g.children.length]) });
-window.__state = () => ({ S, speed, mode: shot.mode, frameMs, q: governor.level, pr: renderer.getPixelRatio(), seed: SEED, camY: camera.position.y, clear: clearAmt, rain: W.rain, dens: track.densityAt(S), pack: traffic.mode, slot: F.slot });
+window.__state = () => ({ S, speed, frameMs, q: governor.level, pr: renderer.getPixelRatio(), seed: SEED, camY: camera.position.y, clear: clearAmt, rain: W.rain, dens: track.densityAt(S), pack: traffic.mode, slot: F.slot });
 requestAnimationFrame(frame);
